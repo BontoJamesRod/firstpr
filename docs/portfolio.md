@@ -18,7 +18,7 @@ placeholders with real numbers as soon as you have them.
 > FirstPR: AI agent (Claude, MCP, Docker) that finds, sandbox-verifies and explains open-source
 > issues for first-time contributors.
 
-**After v3**
+**After v3** (only once the eval has 20+ cases; the 3-case pilot is too small to quote)
 > ...evaluated on **N** real issues: names the files the eventual fix changed in **X%** of cases,
 > at **$Y** per brief.
 

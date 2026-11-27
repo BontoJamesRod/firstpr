@@ -25,6 +25,8 @@ $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count
 - [pytorch/ignite#3940](docs/examples/pytorch-ignite-3940.md): picks the one unclaimed part of an umbrella bug
 - [selimfirat/pysad#1176](docs/examples/pysad-1176.md): skips already-claimed issues and follows the repo's AI policy
 
+📊 **Evaluation:** on issues that a merged PR already fixed, does FirstPR point at the file the fix changed? Pilot: **3/3** (95% CI 44–100%, so too few cases to quote yet). [Results](docs/eval-results.md) · [method](docs/design/v3-evals.md)
+
 📚 **Docs:** [Getting started](docs/getting-started.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [All docs](docs/README.md)
 
 ## How it works
