@@ -16,7 +16,18 @@ $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count
 2 brief(s) written to briefs/20261127-101500/
 ```
 
+📚 **Docs:** [Getting started](docs/getting-started.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [All docs](docs/README.md)
+
 ## How it works
+
+```mermaid
+flowchart LR
+    U([You]) -->|profile| A[FirstPR agent]
+    A <-->|plans & decides| C{{Claude}}
+    A -->|search| GH[(GitHub issues)]
+    A -->|clone · read · grep| R[(Repo code)]
+    A -->|submit| B[Starter briefs]
+```
 
 FirstPR runs an agent loop on Claude with tool use. The model decides which tool to call next, sees the result, and keeps going until it has verified enough issues.
 

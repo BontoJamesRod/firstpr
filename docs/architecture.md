@@ -1,0 +1,125 @@
+# Architecture
+
+## The big picture
+
+FirstPR is an **agent**, not a script. The code doesn't decide which repo to open or which file
+to read; Claude does. The code supplies **tools** and **guardrails**, and the model plans,
+acts, looks at the result, and decides what to do next.
+
+```mermaid
+flowchart LR
+    U([You]) -->|"--profile 'beginner, Python'"| CLI[cli.py]
+    CLI --> A[agent.py<br/>run_agent]
+    A <-->|messages + tool calls| C{{Claude<br/>claude-opus-5-5}}
+    A --> T[Tools]
+    T -->|search_issues| GH[(GitHub<br/>REST API)]
+    T -->|clone_repo| G[git clone<br/>--depth 1]
+    G --> WS[(workspaces/<br/>local clones)]
+    T -->|list_files · read_file · search_code| WS
+    T -->|submit_brief| B[(briefs/<br/>.md + .json)]
+    B --> U
+```
+
+## The agent loop
+
+This is what happens on every run. The loop is driven by the Anthropic SDK's **tool runner**
+(`client.beta.messages.tool_runner`). Each turn, Claude either asks for one or more tool calls
+or gives its final answer.
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant Agent as agent.py
+    participant Claude
+    participant Tools
+    You->>Agent: profile + count
+    Agent->>Claude: system prompt + task + tool definitions
+    loop until Claude stops calling tools (max 40 turns)
+        Claude->>Agent: tool_use (e.g. search_issues)
+        Agent->>Tools: run the Python function
+        Tools-->>Agent: result text (or ToolError)
+        Agent->>Claude: tool_result
+    end
+    Claude->>Agent: final summary (text)
+    Agent->>You: briefs/*.md + summary
+```
+
+What a typical run looks like as decisions:
+
+```mermaid
+flowchart TD
+    S[Search issues] --> P{Promising<br/>candidates?}
+    P -- no --> R[Refine query:<br/>other keywords / labels] --> S
+    P -- yes --> CL[Clone repo]
+    CL --> E[Explore: README, CONTRIBUTING,<br/>grep for the code the issue mentions]
+    E --> V{Issue holds up?}
+    V -- "vague / already fixed /<br/>too big / poor fit" --> D[Drop it, note why] --> N
+    V -- yes --> SB[submit_brief]
+    SB --> N{Enough briefs?}
+    N -- no --> P
+    N -- yes --> F[Final summary]
+```
+
+## Modules
+
+| File | Responsibility | Talks to |
+|---|---|---|
+| `firstpr/cli.py` | Parses arguments, calls `run_agent`, writes the brief files | `agent`, `github` |
+| `firstpr/agent.py` | System prompt, the 6 tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace` |
+| `firstpr/github.py` | Builds search queries and calls GitHub's issue search | GitHub REST API |
+| `firstpr/workspace.py` | Clones repos; read-only `list` / `read` / `grep` inside a clone | `git`, local disk |
+
+## The tools
+
+| Tool | Input | Output | Side effects |
+|---|---|---|---|
+| `search_issues` | keywords, language, label, min_stars, limit | issue list with a body preview | GitHub API call |
+| `clone_repo` | `owner/name` | top-level file layout | shallow clone into `workspaces/` |
+| `list_files` | repo, path, depth | file tree (max 300 entries) | none |
+| `read_file` | repo, path, line range | numbered lines (max ~40 KB) | none |
+| `search_code` | repo, regex | `file:line:match` (max 50) | none |
+| `submit_brief` | the brief fields | confirmation | appends to the briefs list |
+
+Tools are plain Python functions decorated with `@beta_tool`. The SDK builds each tool's JSON
+schema from the type hints and reads the description from the docstring, so **the docstring is
+the prompt the model sees.** Edit docstrings with the same care as the system prompt.
+
+## Guardrails
+
+| Risk | Defense | Where |
+|---|---|---|
+| Agent reads files outside the clone (`../../`, absolute paths) | Paths are resolved, then checked to stay inside the repo dir | `Workspace._safe_path` |
+| Symlink in a repo points to your files | Symlinks are skipped by `list_files`, and `_safe_path` resolves them | `workspace.py` |
+| Bad repo name injected into `git clone` | `owner/name` regex check; arguments passed as a list, never through a shell | `Workspace.repo_dir`, `clone` |
+| Giant repo or file floods the context | `--depth 1`, blobs over 2 MB skipped, file/list/grep output capped | `workspace.py` |
+| Runaway loop or cost | `max_iterations` (default 40) | `run_agent` |
+| A tool fails | `ToolError` → returned as `is_error` so the model can recover instead of crashing | `guard()` in `agent.py` |
+| Model refuses a step | Server-side fallback to another model (`fallbacks="default"`) | `run_agent` |
+| Agent runs untrusted code | **It can't in v0.** v1 adds a locked-down Docker sandbox | [v1 design](design/v1-docker-sandbox.md) |
+
+## Model settings
+
+- **Model:** `claude-opus-5-5`
+- **Thinking:** adaptive, so Claude decides how much to reason on each turn
+- **Effort:** set by `--effort` (default `high`). This is the main speed/cost/quality dial
+- **Refusal fallback:** beta `server-side-fallback-2026-07-01` with `fallbacks="default"`
+
+Things this model **rejects**: `budget_tokens`, `temperature`/`top_p`, a forced `tool_choice`,
+and assistant-message prefill. Don't add them.
+
+## Data model: `Brief`
+
+```text
+Brief
+├── repo, issue_url, title
+├── difficulty            1–5 (clamped)
+├── fit_reason            why it suits the developer
+├── summary               what's broken and where
+├── relevant_files[]      files the agent actually opened
+├── setup_steps[]         from the project's own docs
+├── suggested_approach[]  hint-level, not a full patch
+└── open_questions[]      anything unverified
+```
+
+It's written as Markdown (for people) and as `briefs.json` (for code, such as the future web UI
+and eval harness).

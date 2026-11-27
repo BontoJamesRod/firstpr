@@ -52,7 +52,10 @@ def test_path_escape_blocked(ws, bad):
 
 
 def test_symlink_escape_blocked(ws, tmp_path):
-    (ws.repo_dir("acme/demo") / "link").symlink_to(tmp_path / "secret.txt")
+    try:
+        (ws.repo_dir("acme/demo") / "link").symlink_to(tmp_path / "secret.txt")
+    except OSError:
+        pytest.skip("symlinks need admin rights or Developer Mode on Windows")
     with pytest.raises(WorkspaceError):
         ws.read_file("acme/demo", "link")
 

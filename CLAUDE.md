@@ -10,6 +10,13 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/cli.py`: `firstpr find` (agent) and `firstpr search` (no LLM)
 - `tests/test_core.py`: offline tests (no network, no API key)
 
+## Docs (keep them in sync with the code)
+- `docs/architecture.md`: diagrams, tools table, guardrails. Update it when adding or changing a tool
+- `docs/roadmap.md`: tick checkboxes when a feature lands
+- `docs/design/`: write a design doc before each big feature (v1 sandbox design already exists)
+- `docs/decisions.md`: add an entry for any non-obvious choice
+- `CHANGELOG.md`: add a line under [Unreleased] for every user-visible change
+
 ## Conventions
 - Python 3.10+. Run tests with `pytest -q`; keep them offline (use local `git init` repos, not real clones).
 - Model: `claude-opus-5-5`, adaptive thinking, `output_config.effort`, server-side refusal fallback

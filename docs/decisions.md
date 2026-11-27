@@ -1,0 +1,45 @@
+# Design decisions
+
+A short record of *why* things are the way they are. Add a new entry whenever you make a choice
+someone might question later. These also make good interview answers.
+
+## 001: Own the agent loop instead of using a hosted agent service
+**Decision:** Use the Anthropic SDK's tool runner in our own Python process, not Claude Managed
+Agents.
+**Why:** The point of the project is to show we understand how agents work: tool design, the
+loop, errors and guardrails. Owning the loop also keeps the tools local (git, disk, Docker).
+**Trade-off:** We host and sandbox everything ourselves. Revisit for the hosted web demo (v2).
+
+## 002: Read-only first, run code later
+**Decision:** v0 can only read code; running code waits for a proper sandbox (v1).
+**Why:** Cloned repos are untrusted code. Running them on the developer's machine without
+isolation would be a real security hole.
+
+## 003: Plain functions as tools, docstrings as prompts
+**Decision:** Each tool is a typed Python function with `@beta_tool`.
+**Why:** The schema is generated from type hints, so it never drifts from the code, and the
+functions can be unit-tested without calling the model.
+
+## 004: Expected failures become `ToolError`, not crashes
+**Decision:** Clone failures, bad paths and HTTP errors are returned to the model as error
+results.
+**Why:** Agents recover well when they're told what went wrong ("not cloned yet, call
+clone_repo first"). A crash throws away the whole run.
+
+## 005: Structured output through a `submit_brief` tool
+**Decision:** The model hands in each brief by calling a tool with typed fields, instead of
+writing free text that we parse.
+**Why:** Reliable structure, one brief per call, and the same data can be written as Markdown
+and JSON.
+
+## 006: GitHub REST API instead of the GitHub MCP server (for now)
+**Decision:** Call `api.github.com/search/issues` directly with `httpx`.
+**Why:** Only one endpoint is needed, it needs no token for public data, and there's one fewer
+moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
+operations.
+
+## 007: Model and settings
+**Decision:** `claude-opus-5-5`, adaptive thinking, effort exposed as `--effort`, server-side
+refusal fallback.
+**Why:** Effort is the cleanest single dial between cost and quality. The fallback keeps a run
+going if one step is declined.
