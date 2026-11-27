@@ -90,6 +90,10 @@ weecology/DeepForest#999  Fix 'Working with deepforest data' docs page
 ```bash
 claude
 ```
+
+> **Windows tip:** to run Claude Code in its own window (easy to Alt+Tab to) instead of
+> squeezed into VS Code's terminal panel, run
+> `powershell -ExecutionPolicy Bypass -File scripts\claude-window.ps1`.
 - The first time, Claude Code asks whether to trust the `firstpr` MCP server from
   `.mcp.json`. Choose **yes**.
 - Type `/mcp` to check that `firstpr` shows as connected with 7 tools.
