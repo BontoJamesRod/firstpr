@@ -268,7 +268,11 @@ def make_tools(
         briefs.append(brief)
         log(f"✅ brief: {repo} — {title}")
         where = on_brief(brief) if on_brief else None
-        return f"Brief #{len(briefs)} saved." + (f" Written to {where}" if where else "")
+        if where:
+            # MCP server: one process serves many requests, so a running count would carry
+            # over between runs and mislead. Just say where it went.
+            return f"Brief saved. Written to {where}"
+        return f"Brief #{len(briefs)} saved."
 
     return [search_issues, read_issue, clone_repo, list_files, read_file, search_code, submit_brief]
 

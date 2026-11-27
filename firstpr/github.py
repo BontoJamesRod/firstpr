@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import datetime
 
 import httpx
 
@@ -70,15 +71,63 @@ class GitHubClient:
         )
         self._stars: dict[str, int | None] = {}
 
-    def repo_stars(self, repo: str) -> int | None:
-        """Star count for owner/name, cached. None if it couldn't be looked up (e.g. rate limit)."""
-        if repo not in self._stars:
+    @staticmethod
+    def _check(resp: httpx.Response) -> None:
+        """raise_for_status, with messages the agent (and a human) can act on."""
+        if resp.status_code == 401:
+            raise httpx.HTTPStatusError(
+                "GitHub rejected GITHUB_TOKEN (401). Fix or remove it in .env; "
+                "public data works without a token.",
+                request=resp.request, response=resp,
+            )
+        if resp.status_code in (403, 429) and resp.headers.get("x-ratelimit-remaining") == "0":
+            reset = resp.headers.get("x-ratelimit-reset", "")
+            when = (
+                datetime.fromtimestamp(int(reset)).strftime("%H:%M") if reset.isdigit() else "soon"
+            )
+            limit = resp.headers.get("x-ratelimit-limit", "?")
+            raise httpx.HTTPStatusError(
+                f"GitHub rate limit reached ({limit} requests per window); it resets at {when}. "
+                "Without a token the limit is 60/hour; set GITHUB_TOKEN in .env for 5,000/hour.",
+                request=resp.request, response=resp,
+            )
+        resp.raise_for_status()
+
+    def fetch_stars(self, repos: list[str]) -> None:
+        """Look up star counts for many repos in as few requests as possible (cached).
+
+        Uses repository search with several `repo:` qualifiers per query, so 20 repos cost one
+        search request instead of 20 calls against the 60/hour core limit that read_issue needs.
+        Repos that can't be looked up stay None (unknown).
+        """
+        todo = [r for r in dict.fromkeys(repos) if r not in self._stars]
+        batch: list[str] = []
+
+        def flush() -> None:
+            if not batch:
+                return
+            q = " ".join(f"repo:{r}" for r in batch)
             try:
-                resp = self._http.get(f"/repos/{repo}")
-                self._stars[repo] = resp.json().get("stargazers_count") if resp.is_success else None
+                resp = self._http.get("/search/repositories", params={"q": q, "per_page": 100})
+                items = resp.json().get("items", []) if resp.is_success else []
             except httpx.HTTPError:
-                self._stars[repo] = None
-        return self._stars[repo]
+                items = []
+            found = {i["full_name"].lower(): i.get("stargazers_count") for i in items}
+            for r in batch:
+                self._stars[r] = found.get(r.lower())
+            batch.clear()
+
+        for repo in todo:
+            # GitHub caps search queries at 256 characters
+            if batch and len(" ".join(f"repo:{r}" for r in [*batch, repo])) > 250:
+                flush()
+            batch.append(repo)
+        flush()
+
+    def repo_stars(self, repo: str) -> int | None:
+        """Star count for owner/name, cached. None if it couldn't be looked up."""
+        self.fetch_stars([repo])
+        return self._stars.get(repo)
 
     def search_issues(self, query: str, limit: int = 10, min_stars: int = 0) -> list[Issue]:
         """Search issues; with min_stars, drop issues from repos with fewer stars.
@@ -92,19 +141,14 @@ class GitHubClient:
             "/search/issues",
             params={"q": query, "per_page": per_page, "sort": "updated"},
         )
-        if resp.status_code == 401:
-            raise httpx.HTTPStatusError(
-                "GitHub rejected GITHUB_TOKEN (401). Fix or remove it in .env; "
-                "public search works without a token.",
-                request=resp.request, response=resp,
-            )
-        resp.raise_for_status()
+        self._check(resp)
         issues = [parse_issue(item) for item in resp.json().get("items", [])]
         if not min_stars:
             return issues[:limit]
+        self.fetch_stars([i.repo for i in issues])
         kept = []
         for issue in issues:
-            issue.stars = self.repo_stars(issue.repo)
+            issue.stars = self._stars.get(issue.repo)
             if issue.stars is None or issue.stars >= min_stars:
                 kept.append(issue)
             if len(kept) >= limit:
@@ -118,7 +162,7 @@ class GitHubClient:
             raise httpx.HTTPStatusError(
                 f"{repo}#{number} not found", request=resp.request, response=resp
             )
-        resp.raise_for_status()
+        self._check(resp)
         data = resp.json()
         if "pull_request" in data:
             raise httpx.HTTPStatusError(
@@ -131,7 +175,7 @@ class GitHubClient:
             c = self._http.get(
                 f"/repos/{repo}/issues/{number}/comments", params={"per_page": max_comments}
             )
-            c.raise_for_status()
+            self._check(c)
             comments = [
                 Comment(
                     author=(x.get("user") or {}).get("login", "?"),

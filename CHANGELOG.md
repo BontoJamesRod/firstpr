@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- Fix: the star filter spent ~30 of the 60 unauthenticated GitHub requests per hour, so
+  `read_issue` got rate-limited. Stars now come from one batched repository search (0 core
+  requests). Rate-limit errors say when the limit resets and suggest `GITHUB_TOKEN`
+- Fix: briefs saved through MCP no longer show a running "Brief #N" that carried over
+  between runs; `.env` is also read from the project folder when Claude Code starts the server
 - **CI:** GitHub Actions runs the test suite on Ubuntu and Windows (Python 3.10 and 3.13) on every push and pull request; status badge in the README
 - **New tool `read_issue`:** reads an issue's body, comments, assignees and linked pull
   requests. The agent now checks the thread before cloning and skips work someone has claimed;

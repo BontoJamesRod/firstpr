@@ -208,7 +208,7 @@ experiment, and check the usage page at console.anthropic.com.
 |---|---|
 | `ANTHROPIC_API_KEY is not set` / `AuthenticationError` | Put the key in `.env` in the folder you're running from, or set it in this terminal (step 3) |
 | `GitHub rejected GITHUB_TOKEN (401)` | The token in `.env` is wrong or expired. Fix it, or comment the line out |
-| `403` or `rate limit` from GitHub | Wait a minute, or set `GITHUB_TOKEN` |
+| `GitHub rate limit reached` | Without a token GitHub allows 60 requests/hour, and `read_issue` uses about 3 per issue. Wait for the reset time in the message, or set `GITHUB_TOKEN` in `.env` (5,000/hour). A fine-grained token with **public repositories, read-only** access and no other permissions is enough |
 | `clone timed out` | The repo is huge or the network is slow. The agent skips it and moves on |
 | `/mcp` shows `firstpr` as failed | Run `firstpr setup-claude` again from the project folder with the virtual environment active, then restart `claude` |
 | `claude` not recognized after installing | Open a new terminal so it picks up the updated PATH |

@@ -15,7 +15,10 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `tests/`: offline tests (no network, no API key; fake GitHub with `httpx.MockTransport`)
 
 ## Gotchas found in real runs
-- GitHub issue search ignores/breaks on `stars:`; filter stars after the search (`repo_stars`)
+- GitHub issue search ignores/breaks on `stars:`; filter stars after the search (`fetch_stars`)
+- Unauthenticated core API = 60 requests/hour, shared by read_issue. Never spend it per-repo:
+  star lookups use one batched `/search/repositories?q=repo:a repo:b...` (separate search quota)
+- The MCP server process outlives `/clear`, so don't keep per-run counters in it
 - Windows MAX_PATH: clone to `~/.firstpr/workspaces` and pass `-c core.longpaths=true` to git
 - Claude Code splits MCP prompt args on spaces (quotes ignored): keep prompts to one free-text arg
 

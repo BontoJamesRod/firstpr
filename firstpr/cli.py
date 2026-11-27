@@ -132,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     # Read ANTHROPIC_API_KEY / GITHUB_TOKEN from ./.env; real environment variables win.
     load_dotenv(Path.cwd() / ".env", override=False)
+    # Also the project's own .env: Claude Code may start `firstpr mcp` from another folder.
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
     if sys.platform == "win32":
         # Windows terminals default to a legacy encoding that can't print the emoji log lines.
         for stream in (sys.stdout, sys.stderr):

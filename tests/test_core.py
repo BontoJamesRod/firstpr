@@ -42,11 +42,13 @@ def _fake_github(stars_by_repo: dict):
                 for i, repo in enumerate(stars_by_repo, 1)
             ]
             return httpx.Response(200, json={"items": items})
-        repo = request.url.path.removeprefix("/repos/")
-        stars = stars_by_repo.get(repo)
-        if stars is None:
-            return httpx.Response(403, json={"message": "rate limited"})
-        return httpx.Response(200, json={"stargazers_count": stars})
+        if request.url.path == "/search/repositories":
+            wanted = [t.removeprefix("repo:") for t in request.url.params["q"].split()]
+            # repos with stars=None are left out, like a repo GitHub couldn't return
+            found = [{"full_name": r, "stargazers_count": stars_by_repo[r]}
+                     for r in wanted if stars_by_repo.get(r) is not None]
+            return httpx.Response(200, json={"items": found})
+        return httpx.Response(404, json={"message": "Not Found"})
 
     return httpx.MockTransport(handler)
 
@@ -60,6 +62,44 @@ def test_min_stars_filters_after_search():
     assert [i.repo for i in issues] == ["a/big", "c/limited"]
     assert issues[0].stars == 500 and issues[1].stars is None
     assert "repo stars: unknown" in issues[1].short()
+
+
+def test_star_lookup_is_one_batched_search():
+    # Stars must not cost one core-API call per repo: that burned the 60/hour budget read_issue
+    # needs. All repos go into a single repository search.
+    import httpx
+
+    from firstpr.github import GitHubClient
+
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path == "/search/issues":
+            items = [{"repository_url": f"https://api.github.com/repos/o/r{i}", "number": i,
+                      "title": "t", "html_url": "u", "labels": []} for i in range(12)]
+            return httpx.Response(200, json={"items": items})
+        return httpx.Response(200, json={"items": [
+            {"full_name": f"o/r{i}", "stargazers_count": 100} for i in range(12)]})
+
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler))
+    assert len(gh.search_issues("q", limit=5, min_stars=50)) == 5
+    assert calls == ["/search/issues", "/search/repositories"]
+
+
+def test_rate_limit_message_is_actionable():
+    import httpx
+
+    from firstpr.github import GitHubClient
+
+    def handler(req):
+        return httpx.Response(403, headers={"x-ratelimit-remaining": "0",
+                                            "x-ratelimit-limit": "60",
+                                            "x-ratelimit-reset": "1893456000"}, json={})
+
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler))
+    with pytest.raises(httpx.HTTPStatusError, match="rate limit reached.*GITHUB_TOKEN"):
+        gh.get_issue_thread("o/r", 1)
 
 
 def test_no_star_lookups_when_filter_off():
