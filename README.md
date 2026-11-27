@@ -16,6 +16,8 @@ $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count
 2 brief(s) written to briefs/20261127-101500/
 ```
 
+📄 **Real example:** [the brief FirstPR wrote for pytorch/ignite#3940](docs/examples/pytorch-ignite-3940.md). Every file and line number in it was checked by hand and is correct.
+
 📚 **Docs:** [Getting started](docs/getting-started.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [All docs](docs/README.md)
 
 ## How it works

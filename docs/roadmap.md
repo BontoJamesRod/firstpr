@@ -17,8 +17,10 @@ flowchart LR
 - [x] Structured briefs (Markdown + JSON)
 - [x] Offline test suite
 - [x] MCP server (`firstpr mcp`), so Claude Code can run the agent with no API key
-- [ ] **First real run.** Save one example brief into `docs/examples/` and a terminal
-      screenshot or GIF into the README
+- [x] **First real run.** Example brief saved in `docs/examples/` and checked by hand
+- [ ] Terminal GIF of a run in the README
+- [ ] `read_issue` tool: read an issue's comments, so the agent can tell whether someone has
+      already claimed the work (the first real run couldn't)
 
 ## v1: verify by running
 Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
