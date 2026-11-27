@@ -254,9 +254,14 @@ def run_case(
     ] + (["--model", model] if model else [])
     start = time.monotonic()
     meta: dict = {"case": case.id}
+    # A short, empty working folder: Windows refuses a cwd near the 260-character limit
+    # (WinError 267), and deep project folders + long case names get there. Every path
+    # claude needs is passed as an absolute path, so the cwd itself doesn't matter.
+    work = Path.home() / ".firstpr" / "eval-cwd"
+    work.mkdir(parents=True, exist_ok=True)
     try:
         proc = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                      timeout=timeout_s, env=_clean_env(), cwd=str(cdir))
+                      timeout=timeout_s, env=_clean_env(), cwd=str(work))
         (cdir / "claude.json").write_text(proc.stdout or "", encoding="utf-8")
         if proc.stderr:
             (cdir / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
@@ -273,6 +278,8 @@ def run_case(
         )
     except subprocess.TimeoutExpired:
         meta.update(exit_code=None, is_error=True, timed_out=True)
+    except OSError as e:  # claude missing, bad cwd, ...: one case's failure, not the run's
+        meta.update(exit_code=None, is_error=True, launch_error=str(e))
     meta["duration_s"] = round(time.monotonic() - start, 1)
     (cdir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return meta

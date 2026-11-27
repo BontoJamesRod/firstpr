@@ -161,6 +161,16 @@ def test_placeholder_api_key_never_reaches_claude(monkeypatch):
     assert _clean_env()["ANTHROPIC_API_KEY"] == "sk-ant-real-key"  # real keys are kept
 
 
+def test_launch_failure_is_recorded_not_raised(tmp_path):
+    # Regression: WinError 267 (cwd too long) killed the whole run at case 9 of 23.
+    def broken(cmd, **kw):
+        assert len(kw["cwd"]) < 200  # short working folder, not the deep case folder
+        raise NotADirectoryError(267, "The directory name is invalid")
+
+    meta = run_case(make_case(), tmp_path, runner=broken)
+    assert meta["is_error"] and "directory name is invalid" in meta["launch_error"]
+
+
 def test_run_case_command_is_locked_down(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "parent-session")
     seen = {}
