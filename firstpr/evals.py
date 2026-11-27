@@ -319,11 +319,30 @@ def normalize_path(p: str) -> str:
     return p.lower()
 
 
+def gold_named_in_issue(case: EvalCase) -> bool:
+    """True if the issue text already names a file the fix changed (by path or file name).
+
+    Many good-first-issues say exactly which file to edit. On those, a hit shows the agent read
+    the issue; on the rest, it shows the agent found the code itself. Both are reported.
+    """
+    text = f"{case.title}\n{case.body}".lower().replace("\\", "/")
+    for f in case.gold_files:
+        path = f.lower()
+        name = path.rsplit("/", 1)[-1]
+        stem = name.rsplit(".", 1)[0]
+        generic = stem in {"__init__", "index", "main", "utils", "util", "app", "lib", "mod", "types"}
+        if path in text or (not generic and re.search(rf"(?<![\w.-]){re.escape(name)}\b", text)):
+            return True
+    return False
+
+
 def score_case(case: EvalCase, brief: dict | None) -> dict:
     gold = {normalize_path(f) for f in case.gold_files}
+    named = gold_named_in_issue(case)
     if brief is None:
         return {"case": case.id, "completed": False, "hit": False, "recall": 0.0,
-                "precision": 0.0, "predicted": [], "gold": sorted(gold)}
+                "precision": 0.0, "predicted": [], "gold": sorted(gold),
+                "gold_in_issue": named}
     predicted = [normalize_path(f) for f in brief.get("relevant_files", [])]
     predicted = list(dict.fromkeys(p for p in predicted if p))
     pred_set = set(predicted)
@@ -337,6 +356,7 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
         "precision": len(matched) / len(pred_set) if pred_set else 0.0,
         "predicted": predicted,
         "gold": sorted(gold),
+        "gold_in_issue": named,
         "verification": brief.get("verification", "read_only"),
     }
 
@@ -381,6 +401,8 @@ def score_run(run_dir: Path) -> dict:
     durations = [r["duration_s"] for r in scored if r.get("duration_s") is not None]
     costs = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
     rows_for_means = scored
+    unnamed = [r for r in scored if not r.get("gold_in_issue")]
+    unnamed_hits = sum(r["hit"] for r in unnamed)
     summary = {
         "cases": n,
         "errored": len(errored),
@@ -391,6 +413,11 @@ def score_run(run_dir: Path) -> dict:
         "top1_rate": sum(r.get("top1", False) for r in rows_for_means) / n if n else 0.0,
         "mean_recall": statistics.mean(r["recall"] for r in rows_for_means) if n else 0.0,
         "mean_precision": statistics.mean(r["precision"] for r in rows_for_means) if n else 0.0,
+        # The harder subset: the issue text did not name the file, so the agent had to find it.
+        "unnamed_cases": len(unnamed),
+        "unnamed_hit": unnamed_hits,
+        "unnamed_hit_rate": unnamed_hits / len(unnamed) if unnamed else 0.0,
+        "unnamed_hit_ci95": _wilson(unnamed_hits, len(unnamed)),
         "median_duration_s": statistics.median(durations) if durations else None,
         "total_cost_usd": round(sum(costs), 4) if costs else None,
     }
@@ -412,6 +439,11 @@ def render_markdown(result: dict) -> str:
         f"**File hit rate: {pct(s['file_hit_rate'])}** ({s['file_hit']}/{s['cases']} issues; "
         f"95% CI {pct(lo)}–{pct(hi)}): the brief named at least one file the real fix changed.",
         "",
+        f"**Harder subset, where the issue text doesn't name the file: "
+        f"{pct(s['unnamed_hit_rate'])}** ({s['unnamed_hit']}/{s['unnamed_cases']}; 95% CI "
+        f"{pct(s['unnamed_hit_ci95'][0])}–{pct(s['unnamed_hit_ci95'][1])}). On the other "
+        f"{s['cases'] - s['unnamed_cases']} issues the description already pointed at the file.",
+        "",
         "| Metric | Value |",
         "|---|---|",
         f"| Cases scored | {s['cases']} |",
@@ -423,8 +455,8 @@ def render_markdown(result: dict) -> str:
         f"| Median time per issue | {dur} |",
         f"| Total cost reported by Claude Code | {cost} |",
         "",
-        "| Issue | Hit | Named files | Files the fix changed |",
-        "|---|---|---|---|",
+        "| Issue | Hit | File named in issue? | Named files | Files the fix changed |",
+        "|---|---|---|---|---|",
     ]
     for r in result["cases"]:
         if r.get("infra_error"):
@@ -433,7 +465,8 @@ def render_markdown(result: dict) -> str:
             mark = "✅" if r["hit"] else ("❌" if r["completed"] else "❌ no brief")
         named = ", ".join(f"`{p}`" for p in r["predicted"][:5]) or "—"
         gold = ", ".join(f"`{p}`" for p in r["gold"])
-        lines.append(f"| {r['case']} | {mark} | {named} | {gold} |")
+        in_issue = "yes" if r.get("gold_in_issue") else "no"
+        lines.append(f"| {r['case']} | {mark} | {in_issue} | {named} | {gold} |")
     lines += [
         "",
         "Method and limits: [docs/design/v3-evals.md]"

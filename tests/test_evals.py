@@ -88,6 +88,21 @@ def test_normalize_path():
     assert normalize_path("/src/a.py:3-9") == "src/a.py"
 
 
+def test_gold_named_in_issue():
+    from firstpr.evals import gold_named_in_issue
+
+    c = make_case(gold=("src/demo/parse.py",))
+    c.body = "The bug is in parse.py, around the split."
+    assert gold_named_in_issue(c)
+    c.body = "Calling parse('') raises IndexError."  # function name, not the file
+    assert not gold_named_in_issue(c)
+    c.body = "see src/demo/parse.py"
+    assert gold_named_in_issue(c)
+    generic = make_case(gold=("pkg/__init__.py",))
+    generic.body = "Export the class from __init__.py"
+    assert not gold_named_in_issue(generic)  # too generic to count as pointing at the file
+
+
 def test_score_case():
     case = make_case(gold=("src/a.py", "src/b.py"))
     s = score_case(case, {"relevant_files": ["src/a.py:10", "src/c.py"]})
