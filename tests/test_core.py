@@ -22,9 +22,58 @@ def ws(tmp_path):
 
 
 def test_build_query():
-    q = build_query("docs", "python", "good first issue", 100)
-    assert 'label:"good first issue"' in q and "language:python" in q and "stars:>=100" in q
+    q = build_query("docs", "python", "good first issue")
+    assert 'label:"good first issue"' in q and "language:python" in q
     assert q.startswith("docs ") and "is:open" in q
+    # stars: is a repo-search qualifier; in issue search it silently empties results
+    assert "stars:" not in q
+
+
+def _fake_github(stars_by_repo: dict):
+    """httpx transport that answers issue search and repo lookups without the network."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search/issues":
+            items = [
+                {"repository_url": f"https://api.github.com/repos/{repo}", "number": i,
+                 "title": f"issue {i}", "html_url": f"https://github.com/{repo}/issues/{i}",
+                 "labels": [], "comments": 0, "created_at": "2026-11-01T00:00:00Z", "body": ""}
+                for i, repo in enumerate(stars_by_repo, 1)
+            ]
+            return httpx.Response(200, json={"items": items})
+        repo = request.url.path.removeprefix("/repos/")
+        stars = stars_by_repo.get(repo)
+        if stars is None:
+            return httpx.Response(403, json={"message": "rate limited"})
+        return httpx.Response(200, json={"stargazers_count": stars})
+
+    return httpx.MockTransport(handler)
+
+
+def test_min_stars_filters_after_search():
+    from firstpr.github import GitHubClient
+
+    gh = GitHubClient(token="", transport=_fake_github({"a/big": 500, "b/tiny": 3, "c/limited": None}))
+    issues = gh.search_issues("q", limit=10, min_stars=50)
+    # tiny repo dropped; repo whose stars couldn't be looked up is kept (marked unknown)
+    assert [i.repo for i in issues] == ["a/big", "c/limited"]
+    assert issues[0].stars == 500 and issues[1].stars is None
+    assert "repo stars: unknown" in issues[1].short()
+
+
+def test_no_star_lookups_when_filter_off():
+    from firstpr.github import GitHubClient
+
+    gh = GitHubClient(token="", transport=_fake_github({"a/big": 500, "b/tiny": 3}))
+    assert len(gh.search_issues("q", limit=10, min_stars=0)) == 2
+    assert gh._stars == {}  # no extra API calls spent
+
+
+def test_default_workspace_is_short():
+    from firstpr.workspace import default_workspace
+
+    assert default_workspace().parts[-2:] == (".firstpr", "workspaces")
 
 
 def test_parse_issue():

@@ -11,7 +11,13 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/cli.py`: `find` (API agent), `search` (no LLM), `mcp` (MCP server), `setup-claude` (.mcp.json)
 - Both backends share `make_tools()`; never define a tool twice. MCP tools must raise MCP's
   `ToolError` (the `_mcp_errors` wrapper handles this) or the error text is hidden from the model
-- `tests/test_core.py`: offline tests (no network, no API key)
+- `.claude/commands/find-issues.md`: `/find-issues <free text>` slash command for Claude Code
+- `tests/`: offline tests (no network, no API key; fake GitHub with `httpx.MockTransport`)
+
+## Gotchas found in real runs
+- GitHub issue search ignores/breaks on `stars:`; filter stars after the search (`repo_stars`)
+- Windows MAX_PATH: clone to `~/.firstpr/workspaces` and pass `-c core.longpaths=true` to git
+- Claude Code splits MCP prompt args on spaces (quotes ignored): keep prompts to one free-text arg
 
 ## Docs (keep them in sync with the code)
 - `docs/architecture.md`: diagrams, tools table, guardrails. Update it when adding or changing a tool

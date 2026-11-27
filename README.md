@@ -7,7 +7,7 @@ Most "good first issue" finders just list issues. FirstPR goes further. It clone
 ```
 $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count 2
 
-🔎 search: docs is:issue is:open no:assignee label:"good first issue" language:python stars:>=50
+🔎 search: docs is:issue is:open no:assignee label:"good first issue" language:python (repos with >= 50 stars)
 📥 clone: someorg/somerepo
 🔍 grep: someorg/somerepo /def parse_config/
 📄 read: someorg/somerepo/src/config.py
@@ -43,7 +43,7 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 ## Two ways to run it
 
 - **With Claude Code (no API key):** `firstpr setup-claude`, then run `claude` in the project
-  folder and use `/mcp__firstpr__find_issues`. FirstPR is an **MCP server**, so it runs on your
+  folder and type `/find-issues beginner who knows Python, 1 issue`. FirstPR is an **MCP server**, so it runs on your
   Claude subscription.
 - **With the Claude API:** `firstpr find --profile "..."`, which runs our own agent loop
   (pay per token).

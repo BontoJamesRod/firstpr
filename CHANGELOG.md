@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+- Fix: `min_stars` emptied every keyword search. `stars:` is a repo-search qualifier, so it's
+  no longer put in the issue query; repo stars are looked up (cached) and filtered after the
+  search, and each result shows its star count
+- Fix: clones failed on Windows in deep folders (260-character path limit). Repos now clone to
+  `~/.firstpr/workspaces` with `core.longpaths=true`
+- Fix: Claude Code split MCP prompt arguments on spaces. New `/find-issues` project command
+  passes the whole request; the `find_issues` MCP prompt now takes one `request` argument
 - **MCP server:** `firstpr mcp` serves the six tools plus a `find_issues` prompt over MCP;
   `firstpr setup-claude` writes `.mcp.json`. Run the agent from Claude Code with no API key
 - `.env` is loaded automatically; a clear message appears when `ANTHROPIC_API_KEY` is missing

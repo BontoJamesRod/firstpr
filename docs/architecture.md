@@ -14,7 +14,7 @@ flowchart LR
     A --> T[Tools]
     T -->|search_issues| GH[(GitHub<br/>REST API)]
     T -->|clone_repo| G[git clone<br/>--depth 1]
-    G --> WS[(workspaces/<br/>local clones)]
+    G --> WS[(~/.firstpr/workspaces<br/>local clones)]
     T -->|list_files · read_file · search_code| WS
     T -->|submit_brief| B[(briefs/<br/>.md + .json)]
     B --> U
@@ -102,7 +102,7 @@ flowchart TD
 | Tool | Input | Output | Side effects |
 |---|---|---|---|
 | `search_issues` | keywords, language, label, min_stars, limit | issue list with a body preview | GitHub API call |
-| `clone_repo` | `owner/name` | top-level file layout | shallow clone into `workspaces/` |
+| `clone_repo` | `owner/name` | top-level file layout | shallow clone into `~/.firstpr/workspaces/` |
 | `list_files` | repo, path, depth | file tree (max 300 entries) | none |
 | `read_file` | repo, path, line range | numbered lines (max ~40 KB) | none |
 | `search_code` | repo, regex | `file:line:match` (max 50) | none |

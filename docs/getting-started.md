@@ -93,13 +93,16 @@ claude
 - The first time, Claude Code asks whether to trust the `firstpr` MCP server from
   `.mcp.json`. Choose **yes**.
 - Type `/mcp` to check that `firstpr` shows as connected with 6 tools.
-- Start a run with the built-in prompt, then approve the tool calls as they come (or allow
-  `firstpr` tools for the session):
+- Start a run with the project's slash command (from `.claude/commands/find-issues.md`), and
+  describe yourself in plain words after it, without quotes:
   ```
-  /mcp__firstpr__find_issues "beginner, comfortable with Python" 1 python
+  /find-issues beginner comfortable with Python, 1 issue
   ```
-  The arguments are profile, count and language. Or just ask in plain words: *"Use the
-  firstpr tools to find 1 good first issue for a beginner who knows Python."*
+  Approve the tool calls as they come, or allow `firstpr` tools for the session.
+
+  > Don't use `/mcp__firstpr__find_issues` with several arguments in Claude Code: it splits
+  > arguments on spaces and ignores quotes. `/find-issues` passes your whole text through.
+  > Other MCP clients can use the `find_issues` prompt, which takes one `request` argument.
 
 Briefs land in `briefs/<timestamp>/` as they're submitted. The *Claude Desktop* app's
 Claude Code sessions in this folder pick up `.mcp.json` too.
@@ -134,7 +137,7 @@ firstpr find --profile "beginner, comfortable with Python, some Flask" --count 2
 You'll see the agent work live. Each line is one tool call it decided to make:
 
 ```
-🔎 search: is:issue is:open no:assignee label:"good first issue" language:python stars:>=50
+🔎 search: is:issue is:open no:assignee label:"good first issue" language:python (repos with >= 50 stars)
 💭 Two candidates look promising; checking the CLI one first.
 📥 clone: someorg/somerepo
 📂 ls: someorg/somerepo/src
@@ -163,7 +166,7 @@ briefs/20261128-101500/
 Each brief has these sections: **Why it fits you · What's going on · Files to look at ·
 Get it running · Suggested approach · Open questions**.
 
-Cloned repos stay in `workspaces/`, so a second run doesn't download them again. Delete the
+Cloned repos stay in `~/.firstpr/workspaces/` (on Windows `C:\Users\<you>\.firstpr\workspaces`), so a second run doesn't download them again. Delete the
 folder whenever you like.
 
 ## Command reference
@@ -176,7 +179,7 @@ folder whenever you like.
 | `--count` | 3 | How many briefs to produce |
 | `--effort` | high | How hard Claude thinks: `low` / `medium` / `high` / `xhigh` / `max`. Lower is faster and cheaper |
 | `--max-iterations` | 40 | Hard cap on agent turns, a safety limit on cost |
-| `--workspace` | `workspaces` | Where repos get cloned |
+| `--workspace` | `~/.firstpr/workspaces` | Where repos get cloned. Kept short on purpose: Windows paths over 260 characters break clones |
 | `--out` | `briefs` | Where briefs get written |
 
 ### `firstpr mcp` and `firstpr setup-claude`

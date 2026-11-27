@@ -147,15 +147,19 @@ def make_tools(
             keywords: Free-text words to match in the issue title/body, e.g. "docs typo" or "cli".
             language: Repository language filter, e.g. "python" or "typescript". Empty for any.
             label: Issue label to require, e.g. "good first issue" or "help wanted".
-            min_stars: Only include repos with at least this many stars (filters out toy repos).
+            min_stars: Only include repos with at least this many stars (filters out toy and
+                star-farming repos). Each result shows the repo's star count. 0 disables it.
             limit: Maximum number of issues to return (1-20).
         """
-        q = build_query(keywords, language or None, label, min_stars or None)
-        log(f"🔎 search: {q}")
-        issues = guard(lambda: gh.search_issues(q, limit=max(1, min(limit, 20))))
+        q = build_query(keywords, language or None, label)
+        stars_note = f" (repos with >= {min_stars} stars)" if min_stars else ""
+        log(f"🔎 search: {q}{stars_note}")
+        issues = guard(
+            lambda: gh.search_issues(q, limit=max(1, min(limit, 20)), min_stars=max(0, min_stars))
+        )
         if not issues:
-            return f"No issues found for query: {q}"
-        return f"query: {q}\n\n" + "\n---\n".join(i.short() for i in issues)
+            return f"No issues found for query: {q}{stars_note}"
+        return f"query: {q}{stars_note}\n\n" + "\n---\n".join(i.short() for i in issues)
 
     @beta_tool
     def clone_repo(repo: str) -> str:
@@ -255,7 +259,7 @@ def run_agent(
     profile: str,
     count: int = 3,
     language: str = "",
-    workspace_dir: str = "workspaces",
+    workspace_dir: str | None = None,
     max_iterations: int = 40,
     effort: str = "high",
     log: Callable[[str], None] = print,

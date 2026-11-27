@@ -22,7 +22,7 @@ from anthropic.lib.tools import ToolError as AnthropicToolError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 
-from .agent import SYSTEM_PROMPT, Brief, build_task, make_tools
+from .agent import SYSTEM_PROMPT, Brief, make_tools
 from .github import GitHubClient
 from .workspace import Workspace
 
@@ -80,7 +80,7 @@ def _log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
 
-def build_server(workspace_dir: str = "workspaces", out_dir: str = "briefs") -> MCPServer:
+def build_server(workspace_dir: str | None = None, out_dir: str = "briefs") -> MCPServer:
     writer = BriefWriter(out_dir)
     tools = make_tools(GitHubClient(), Workspace(workspace_dir), [], _log, on_brief=writer)
 
@@ -91,19 +91,25 @@ def build_server(workspace_dir: str = "workspaces", out_dir: str = "briefs") -> 
         server.add_tool(_mcp_errors(tool.func), name=tool.name)
 
     @server.prompt(name="find_issues", description="Find and verify good first issues for a developer")
-    def find_issues(profile: str, count: str = "1", language: str = "") -> str:
+    def find_issues(request: str) -> str:
         """Start a FirstPR run.
 
+        One free-text argument on purpose: some clients (Claude Code) split prompt arguments on
+        spaces and ignore quotes, which chopped a multi-word profile across several fields.
+
         Args:
-            profile: Who the developer is, e.g. "beginner, knows Python and some Flask".
-            count: How many briefs to produce.
-            language: Preferred repository language, e.g. "python". Optional.
+            request: Who you are and what you want, e.g. "beginner who knows Python, 1 issue".
         """
-        n = int(count) if str(count).isdigit() else 1
-        return SYSTEM_PROMPT + "\n\n" + build_task(profile, n, language)
+        return (
+            SYSTEM_PROMPT
+            + "\n\nThe developer's request, in their own words:\n\n"
+            + request
+            + "\n\nWork out their profile, how many issues (default 1) and preferred language"
+            " (if any) from it, then find and verify that many issues and submit a brief for each."
+        )
 
     return server
 
 
-def serve(workspace_dir: str = "workspaces", out_dir: str = "briefs") -> None:
+def serve(workspace_dir: str | None = None, out_dir: str = "briefs") -> None:
     build_server(workspace_dir, out_dir).run("stdio")

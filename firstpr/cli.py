@@ -83,7 +83,7 @@ def mcp_config(project_dir: Path) -> dict:
                 "command": sys.executable,
                 "args": [
                     "-m", "firstpr", "mcp",
-                    "--workspace", str(project_dir / "workspaces"),
+                    # clones go to the short default (~/.firstpr/workspaces); briefs stay here
                     "--out", str(project_dir / "briefs"),
                 ],
             }
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--count", type=int, default=3, help="number of briefs to produce")
     f.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
     f.add_argument("--max-iterations", type=int, default=40)
-    f.add_argument("--workspace", default="workspaces", help="where repos get cloned")
+    f.add_argument("--workspace", default=None, help="where repos get cloned (default ~/.firstpr/workspaces)")
     f.add_argument("--out", default="briefs", help="where briefs get written")
     f.set_defaults(func=cmd_find)
 
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_search)
 
     m = sub.add_parser("mcp", help="serve the FirstPR tools over MCP (used by Claude Code)")
-    m.add_argument("--workspace", default="workspaces")
+    m.add_argument("--workspace", default=None, help="default ~/.firstpr/workspaces")
     m.add_argument("--out", default="briefs")
     m.set_defaults(func=cmd_mcp)
 

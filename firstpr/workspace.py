@@ -21,8 +21,18 @@ class WorkspaceError(Exception):
     pass
 
 
+def default_workspace() -> Path:
+    """Where repos get cloned by default: a short path under your home folder.
+
+    Cloning inside the project folder breaks on Windows when the project lives deep in the
+    file system: clone path + repo file paths exceed the 260-character limit.
+    """
+    return Path.home() / ".firstpr" / "workspaces"
+
+
 class Workspace:
-    def __init__(self, root: Path | str = "workspaces"):
+    def __init__(self, root: Path | str | None = None):
+        root = root if root is not None else default_workspace()
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
@@ -39,7 +49,8 @@ class Workspace:
         if dest.exists():
             shutil.rmtree(dest)
         cmd = [
-            "git", "clone", "--depth", "1", "--single-branch",
+            # core.longpaths: let git on Windows write paths over 260 characters
+            "git", "-c", "core.longpaths=true", "clone", "--depth", "1", "--single-branch",
             "--filter=blob:limit=2m", "--quiet",
             f"https://github.com/{repo}.git", str(dest),
         ]
@@ -107,7 +118,7 @@ class Workspace:
 
     def search_code(self, repo: str, pattern: str, max_results: int = 50) -> str:
         base = self._safe_path(repo, "")
-        cmd = ["git", "-C", str(base), "grep", "-n", "-I", "-E", "--max-count=5", "-e", pattern]
+        cmd = ["git", "-c", "core.longpaths=true", "-C", str(base), "grep", "-n", "-I", "-E", "--max-count=5", "-e", pattern]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         if proc.returncode == 1:
             return "no matches"

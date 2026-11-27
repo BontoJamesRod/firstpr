@@ -67,12 +67,21 @@ def test_submit_brief_writes_files(server, tmp_path):
 def test_find_issues_prompt(server):
     prompts = run(server.list_prompts())
     assert [p.name for p in prompts] == ["find_issues"]
-    result = run(server.get_prompt("find_issues", {"profile": "beginner, Python", "count": "2"}))
+    request = "beginner, comfortable with Python, 2 issues"
+    result = run(server.get_prompt("find_issues", {"request": request}))
     body = json.dumps(result.model_dump(), default=str)
-    assert "beginner, Python" in body and "Find and verify 2 issue(s)" in body
+    assert request in body  # the whole multi-word request survives as one argument
+
+
+def test_claude_code_slash_command_passes_full_text():
+    from pathlib import Path
+
+    cmd = Path(__file__).resolve().parents[1] / ".claude" / "commands" / "find-issues.md"
+    assert "$ARGUMENTS" in cmd.read_text(encoding="utf-8")
 
 
 def test_mcp_config_points_at_this_python(tmp_path):
     cfg = mcp_config(tmp_path)["mcpServers"]["firstpr"]
     assert cfg["type"] == "stdio" and cfg["args"][:3] == ["-m", "firstpr", "mcp"]
     assert str(tmp_path.resolve() / "briefs") in cfg["args"]
+    assert "--workspace" not in cfg["args"]  # clones use the short default path
