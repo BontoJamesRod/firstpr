@@ -1,0 +1,29 @@
+# FirstPR — notes for Claude
+
+FirstPR is an agentic AI portfolio project: an agent that finds beginner-friendly GitHub issues,
+clones the repos, reads the real code to verify each issue, and writes a starter brief.
+
+## Layout
+- `firstpr/agent.py`: system prompt, the six `@beta_tool` tools, `run_agent()` (Claude tool runner loop)
+- `firstpr/github.py`: GitHub REST issue search (`build_query`, `GitHubClient`, `Issue`)
+- `firstpr/workspace.py`: shallow clone and read-only file access, sandboxed to the clone dir
+- `firstpr/cli.py`: `firstpr find` (agent) and `firstpr search` (no LLM)
+- `tests/test_core.py`: offline tests (no network, no API key)
+
+## Conventions
+- Python 3.10+. Run tests with `pytest -q`; keep them offline (use local `git init` repos, not real clones).
+- Model: `claude-opus-5-5`, adaptive thinking, `output_config.effort`, server-side refusal fallback
+  (`betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"`). Don't add `budget_tokens`,
+  `temperature`, or forced `tool_choice`; this model rejects them.
+- Tools raise `ToolError` for expected failures so the model sees a clean error and can recover.
+- Every agent-supplied path must go through `Workspace._safe_path` (blocks `../` and symlink escapes).
+- Secrets come from env vars (`ANTHROPIC_API_KEY`, optional `GITHUB_TOKEN`); never commit `.env`.
+
+## Roadmap (README has the public version)
+1. **v1:** Docker sandbox tool (`run_command`) so the agent can install deps, run tests, and reproduce
+   the bug. No network inside the container by default, with CPU/memory/time limits. Record whether
+   each brief was "verified by running".
+2. GitHub Actions CI running pytest, plus a README badge.
+3. **v2:** web UI (FastAPI + simple frontend, or Streamlit) with a hosted demo.
+4. **v3:** eval harness: verification rate, brief accuracy, cost per brief over 100+ issues.
+5. Memory: skip already-seen repos and issues; learn from accepted and rejected briefs.
