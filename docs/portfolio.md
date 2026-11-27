@@ -5,15 +5,18 @@ placeholders with real numbers as soon as you have them.
 
 ## Resume bullet (by stage)
 
-**Now (v0)**
-> Built **FirstPR**, an autonomous AI agent (Python, Claude API tool use, GitHub REST API) that
-> searches open-source issues, clones and explores repositories, and writes structured
-> contributor briefs; tools served both through a custom agent loop and as an **MCP server**
-> usable from Claude Code; sandboxed file access against path-traversal and symlink escapes.
+**Now (v1)**
+> Built **FirstPR**, an autonomous AI agent (Python, Claude API tool use, MCP, Docker) that finds
+> beginner-friendly open-source issues, skips work others have already claimed, and **verifies
+> each issue by installing and running the project inside a locked-down Docker sandbox** (no
+> network, no host mounts, all capabilities dropped, CPU/memory/time limits) before writing a
+> contributor brief. In one run it reproduced the reported bug and uncovered an extra side
+> effect the issue's author had missed. Served both through a custom agent loop and as an MCP
+> server; CI on Ubuntu and Windows.
 
-**After v1**
-> ...and verifies issues by running project test suites inside locked-down Docker containers
-> (no network, CPU/memory limits, non-root).
+**Short version (one line)**
+> FirstPR: AI agent (Claude, MCP, Docker) that finds, sandbox-verifies and explains open-source
+> issues for first-time contributors.
 
 **After v3**
 > ...evaluated on **N** real issues: names the files the eventual fix changed in **X%** of cases,

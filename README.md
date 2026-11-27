@@ -21,6 +21,7 @@ $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count
 ```
 
 📄 **Real examples** (unedited, every file and line number checked by hand):
+- [AutonomousVehicleControlBeginnersGuide#325](docs/examples/autonomous-vehicle-325.md): ✅ **bug reproduced in the Docker sandbox**, plus a side effect the issue missed (one of 31 points silently skipped)
 - [pytorch/ignite#3940](docs/examples/pytorch-ignite-3940.md): picks the one unclaimed part of an umbrella bug
 - [selimfirat/pysad#1176](docs/examples/pysad-1176.md): skips already-claimed issues and follows the repo's AI policy
 
