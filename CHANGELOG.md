@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- **CI:** GitHub Actions runs the test suite on Ubuntu and Windows (Python 3.10 and 3.13) on every push and pull request; status badge in the README
 - **New tool `read_issue`:** reads an issue's body, comments, assignees and linked pull
   requests. The agent now checks the thread before cloning and skips work someone has claimed;
   for umbrella issues it picks an unclaimed part

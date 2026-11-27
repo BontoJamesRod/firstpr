@@ -32,8 +32,8 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 **Done when:** a run produces at least one brief marked `reproduced`.
 
 ## CI: GitHub Actions
-- [ ] `.github/workflows/test.yml` runs `pytest` on Ubuntu and Windows, Python 3.10 and 3.12
-- [ ] Badge in the README
+- [x] `.github/workflows/test.yml` runs `pytest` on Ubuntu and Windows, Python 3.10 and 3.13
+- [x] Badge in the README
 - [ ] `ruff` linting
 
 ## Quality-of-life

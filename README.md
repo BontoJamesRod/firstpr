@@ -1,5 +1,9 @@
 # FirstPR 🚀
 
+[![tests](https://github.com/BontoJamesRod/firstpr/actions/workflows/test.yml/badge.svg)](https://github.com/BontoJamesRod/firstpr/actions/workflows/test.yml)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
+![MCP server](https://img.shields.io/badge/MCP-server-purple)
+
 **An AI agent that finds your first open-source contribution, then reads the real code to check that the issue is worth your time.**
 
 Most "good first issue" finders just list issues. FirstPR goes further. It clones each candidate repo, reads the code the issue is about, drops issues that are vague, already fixed or too big, and writes a **starter brief** for the ones that hold up: what's broken, which files to open, how to run the project, and a hint at the approach.
