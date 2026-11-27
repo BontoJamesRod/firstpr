@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from datetime import datetime
 from pathlib import Path
+
+import httpx
+from dotenv import load_dotenv
 
 from .agent import briefs_to_json, run_agent
 from .github import GitHubClient, build_query
@@ -17,7 +21,16 @@ def _slug(text: str) -> str:
 
 
 def cmd_find(args: argparse.Namespace) -> int:
-    briefs, summary = run_agent(
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not key or key.endswith("..."):
+        print(
+            "ANTHROPIC_API_KEY is not set. Put it in the .env file in the project folder\n"
+            "(copy .env.example to .env) or set it in your terminal. "
+            "Get a key at https://console.anthropic.com",
+            file=sys.stderr,
+        )
+        return 2
+    briefs, summary, usage = run_agent(
         profile=args.profile,
         count=args.count,
         language=args.language,
@@ -33,14 +46,20 @@ def cmd_find(args: argparse.Namespace) -> int:
 
     print("\n" + "=" * 60)
     print(summary or "(no summary)")
-    print(f"\n{len(briefs)} brief(s) written to {out}/")
+    print(f"\n💰 {usage}")
+    print(f"{len(briefs)} brief(s) written to {out}/")
     return 0 if briefs else 1
 
 
 def cmd_search(args: argparse.Namespace) -> int:
     """Plain search, no LLM. Handy for checking your GitHub access."""
     q = build_query(args.keywords, args.language or None, args.label)
-    for issue in GitHubClient().search_issues(q, limit=args.limit):
+    try:
+        issues = GitHubClient().search_issues(q, limit=args.limit)
+    except httpx.HTTPError as e:
+        print(f"GitHub search failed: {e}", file=sys.stderr)
+        return 1
+    for issue in issues:
         print(f"{issue.repo}#{issue.number}  {issue.title}\n  {issue.url}")
     return 0
 
@@ -67,6 +86,15 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_search)
 
     args = p.parse_args(argv)
+    # Read ANTHROPIC_API_KEY / GITHUB_TOKEN from ./.env; real environment variables win.
+    load_dotenv(Path.cwd() / ".env", override=False)
+    if sys.platform == "win32":
+        # Windows terminals default to a legacy encoding that can't print the emoji log lines.
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(encoding="utf-8")
+            except (AttributeError, ValueError):
+                pass
     return args.func(args)
 
 

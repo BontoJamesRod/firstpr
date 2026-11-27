@@ -15,6 +15,35 @@ from .github import GitHubClient, build_query
 from .workspace import Workspace, WorkspaceError
 
 MODEL = "claude-opus-5-5"
+# USD per million tokens for MODEL (input, output, cache read). Used only for the cost estimate.
+PRICE_PER_MTOK = (4.00, 20.00, 0.20)
+
+
+@dataclass
+class Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    turns: int = 0
+
+    def add(self, usage) -> None:
+        self.turns += 1
+        self.input_tokens += getattr(usage, "input_tokens", 0) or 0
+        self.output_tokens += getattr(usage, "output_tokens", 0) or 0
+        self.cache_read_tokens += getattr(usage, "cache_read_input_tokens", 0) or 0
+
+    @property
+    def cost_usd(self) -> float:
+        p_in, p_out, p_cache = PRICE_PER_MTOK
+        return (
+            self.input_tokens * p_in + self.output_tokens * p_out + self.cache_read_tokens * p_cache
+        ) / 1_000_000
+
+    def __str__(self) -> str:
+        return (
+            f"{self.turns} turns · {self.input_tokens:,} in / {self.output_tokens:,} out tokens"
+            f" · ~${self.cost_usd:.2f} (estimate)"
+        )
 
 SYSTEM_PROMPT = """\
 You are FirstPR, an agent that helps a developer land their first open-source contribution.
@@ -211,8 +240,8 @@ def run_agent(
     effort: str = "high",
     log: Callable[[str], None] = print,
     client: anthropic.Anthropic | None = None,
-) -> tuple[list[Brief], str]:
-    """Run the agent. Returns (briefs, final summary text)."""
+) -> tuple[list[Brief], str, Usage]:
+    """Run the agent. Returns (briefs, final summary text, token usage)."""
     client = client or anthropic.Anthropic()
     briefs: list[Brief] = []
     tools = make_tools(GitHubClient(), Workspace(workspace_dir), briefs, log)
@@ -238,8 +267,10 @@ def run_agent(
     )
 
     final = None
+    usage = Usage()
     for message in runner:
         final = message
+        usage.add(message.usage)
         for block in message.content:
             if block.type == "text" and block.text.strip() and message.stop_reason == "tool_use":
                 log(f"💭 {block.text.strip()}")
@@ -252,7 +283,7 @@ def run_agent(
             summary = "\n".join(b.text for b in final.content if b.type == "text").strip()
         if final.stop_reason == "tool_use":
             summary += f"\n(stopped after hitting max_iterations={max_iterations})"
-    return briefs, summary
+    return briefs, summary, usage
 
 
 def briefs_to_json(briefs: list[Brief]) -> str:

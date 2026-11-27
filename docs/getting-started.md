@@ -55,8 +55,11 @@ weecology/DeepForest#999  Fix 'Working with deepforest data' docs page
 
 ## 3. Add your keys
 
-Copy `.env.example` to `.env` and fill it in. `.env` is in `.gitignore`, so it's never
-committed. Then load it into your terminal:
+Copy `.env.example` to `.env` and paste your key after `ANTHROPIC_API_KEY=`. `.env` is in
+`.gitignore`, so it's never committed. FirstPR loads `.env` automatically from the folder you
+run it in, so that's all you need.
+
+Alternatively, set the keys in your terminal (these win over `.env`):
 
 **Windows (PowerShell)**
 ```powershell
@@ -70,8 +73,6 @@ export ANTHROPIC_API_KEY=sk-ant-...
 export GITHUB_TOKEN=ghp_...      # optional
 ```
 
-> Today the CLI reads environment variables only, not the `.env` file. Loading `.env`
-> automatically is on the [roadmap](roadmap.md).
 
 ## 4. Run the agent
 
@@ -93,8 +94,11 @@ You'll see the agent work live. Each line is one tool call it decided to make:
 ============================================================
 Found two solid issues; dropped one that was already fixed on main.
 
+💰 23 turns · 310,402 in / 18,950 out tokens · ~$1.62 (estimate)
 2 brief(s) written to briefs/20261128-101500/
 ```
+
+*(The numbers above are illustrative. Your run prints its real usage.)*
 
 ## 5. Read the output
 
@@ -142,7 +146,8 @@ experiment, and check the usage page at console.anthropic.com.
 
 | Symptom | Fix |
 |---|---|
-| `AuthenticationError` / 401 | `ANTHROPIC_API_KEY` isn't set in *this* terminal. Set it again (see step 3) |
+| `ANTHROPIC_API_KEY is not set` / `AuthenticationError` | Put the key in `.env` in the folder you're running from, or set it in this terminal (step 3) |
+| `GitHub rejected GITHUB_TOKEN (401)` | The token in `.env` is wrong or expired. Fix it, or comment the line out |
 | `403` or `rate limit` from GitHub | Wait a minute, or set `GITHUB_TOKEN` |
 | `clone timed out` | The repo is huge or the network is slow. The agent skips it and moves on |
 | `firstpr: command not found` | The virtual environment isn't active. Run the activate command from step 1 |

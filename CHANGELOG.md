@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+- `.env` is loaded automatically; a clear message appears when `ANTHROPIC_API_KEY` is missing
+- Each `find` run ends with token usage and an estimated cost
+- Fix: an unfilled `GITHUB_TOKEN` placeholder no longer breaks GitHub search with a 401
+- Fix: emoji log lines print correctly in Windows terminals
 - Documentation set: getting started, architecture with diagrams, roadmap, v1 sandbox design,
   design decisions, portfolio notes, contributing guide
 - Tests: the symlink test now skips on Windows when symlinks aren't permitted

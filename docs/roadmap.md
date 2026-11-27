@@ -35,9 +35,9 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 - [ ] `ruff` linting
 
 ## Quality-of-life
-- [ ] Load `.env` automatically (`python-dotenv`)
+- [x] Load `.env` automatically (`python-dotenv`)
 - [ ] `--dry-run` that shows the search queries without spending API tokens
-- [ ] Print token usage and estimated cost at the end of each run
+- [x] Print token usage and estimated cost at the end of each run
 - [ ] Prompt caching on the system prompt and tools, for cheaper long runs
 
 ## v2: web app

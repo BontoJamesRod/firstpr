@@ -38,6 +38,33 @@ def test_parse_issue():
     assert "acme/demo#7" in issue.short()
 
 
+def test_placeholder_github_token_ignored(monkeypatch):
+    from firstpr.github import GitHubClient
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_...")
+    assert "Authorization" not in GitHubClient()._http.headers
+
+
+def test_usage_cost_estimate():
+    from types import SimpleNamespace
+
+    from firstpr.agent import Usage
+
+    u = Usage()
+    u.add(SimpleNamespace(input_tokens=1_000_000, output_tokens=100_000, cache_read_input_tokens=None))
+    assert u.turns == 1 and abs(u.cost_usd - 6.0) < 1e-9  # $4 in + $2 out
+    assert "~$6.00" in str(u)
+
+
+def test_find_without_key_exits_cleanly(monkeypatch, tmp_path, capsys):
+    from firstpr.cli import main
+
+    monkeypatch.chdir(tmp_path)  # no .env here
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert main(["find", "--profile", "x"]) == 2
+    assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().err
+
+
 def test_list_read_search(ws):
     assert "src/app.py" in ws.list_files("acme/demo")
     assert "    2      return 'hi ' + name" in ws.read_file("acme/demo", "src/app.py")

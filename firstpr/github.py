@@ -49,7 +49,9 @@ def build_query(
 
 class GitHubClient:
     def __init__(self, token: str | None = None, timeout: float = 20.0):
-        token = token or os.environ.get("GITHUB_TOKEN")
+        token = (token or os.environ.get("GITHUB_TOKEN") or "").strip()
+        if token.endswith("..."):  # unfilled placeholder copied from .env.example
+            token = ""
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "firstpr-agent",
@@ -64,6 +66,12 @@ class GitHubClient:
             "/search/issues",
             params={"q": query, "per_page": min(limit, 50), "sort": "updated"},
         )
+        if resp.status_code == 401:
+            raise httpx.HTTPStatusError(
+                "GitHub rejected GITHUB_TOKEN (401). Fix or remove it in .env; "
+                "public search works without a token.",
+                request=resp.request, response=resp,
+            )
         resp.raise_for_status()
         return [parse_issue(item) for item in resp.json().get("items", [])[:limit]]
 
