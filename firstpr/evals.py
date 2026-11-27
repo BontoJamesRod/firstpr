@@ -131,14 +131,18 @@ def build_dataset(
     log: Callable[[str], None] = print,
     exclude_ids: set[str] | None = None,
     min_stars: int = 50,
+    hard: bool = False,
+    max_pages: int = 5,
 ) -> list[EvalCase]:
+    """With `hard`, keep only issues whose text doesn't name a file the fix changed, so the
+    agent has to find the code itself (see gold_named_in_issue)."""
     q = f'is:issue is:closed reason:completed linked:pr label:"{label}"' + (
         f" language:{language}" if language else ""
     )
     cases: list[EvalCase] = []
     seen_repos: dict[str, int] = {}
     page = 1
-    while len(cases) < limit and page <= 5:
+    while len(cases) < limit and page <= max_pages:
         items = gh.get_json(
             "/search/issues", {"q": q, "per_page": 50, "page": page, "sort": "updated"}
         ).get("items", [])
@@ -161,6 +165,8 @@ def build_dataset(
                 continue  # toy repos would make the numbers meaningless
             try:
                 case, why = build_case(gh, item, language)
+                if case and hard and gold_named_in_issue(case):
+                    case, why = None, "issue names the file (not hard)"
             except httpx.HTTPStatusError as e:
                 if "rate limit" in str(e):
                     log(f"stopping: {e}")

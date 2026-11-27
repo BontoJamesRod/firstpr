@@ -127,6 +127,23 @@ def test_build_case_skips_docs_only_and_huge_fixes():
     assert "> 5" in build_case(fake_github(files=big), ISSUE_ITEM)[1]
 
 
+def test_hard_mode_drops_issues_that_name_the_file():
+    from firstpr.evals import build_dataset
+
+    gh = fake_github()
+    search = {"items": [{**ISSUE_ITEM, "body": "Fix it in src/demo/parse.py"}]}
+    inner = gh._http._transport.handle_request
+
+    def handler(req):
+        if req.url.path == "/search/issues":
+            return httpx.Response(200, json=search)
+        return inner(req)
+
+    gh._http._transport = httpx.MockTransport(handler)
+    assert build_dataset(gh, limit=5, min_stars=0, max_pages=1, log=lambda _: None)
+    assert not build_dataset(gh, limit=5, min_stars=0, max_pages=1, hard=True, log=lambda _: None)
+
+
 def test_dataset_round_trip(tmp_path):
     path = tmp_path / "d.jsonl"
     save_dataset([make_case()], path)

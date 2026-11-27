@@ -102,6 +102,8 @@ def cmd_eval_build(args: argparse.Namespace) -> int:
         label=args.label,
         exclude_ids=existing,
         min_stars=args.min_stars,
+        hard=args.hard,
+        max_pages=args.max_pages,
     )
     save_dataset(cases, path, append=args.append)
     print(f"{len(cases)} new case(s) written to {path} ({len(existing) + len(cases)} total)")
@@ -253,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
     eb.add_argument("--label", default="good first issue")
     eb.add_argument("--limit", type=int, default=20)
     eb.add_argument("--min-stars", type=int, default=50, help="skip repos with fewer stars")
+    eb.add_argument("--hard", action="store_true", help="only issues that don't name the file")
+    eb.add_argument("--max-pages", type=int, default=5, help="search result pages (50 each)")
     eb.add_argument("--out", default="evals/dataset.jsonl")
     eb.add_argument("--append", action="store_true", help="add to an existing dataset")
     eb.set_defaults(func=cmd_eval_build)
