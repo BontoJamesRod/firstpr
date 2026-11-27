@@ -22,7 +22,7 @@ flowchart LR
 
 ## Two brains, one toolbox
 
-The seven tools are defined **once** (`make_tools()` in `agent.py`) and served two ways:
+The tools (seven, plus `run_command` when Docker is running) are defined **once** (`make_tools()` in `agent.py`) and served two ways:
 
 ```mermaid
 flowchart TB
@@ -92,8 +92,9 @@ flowchart TD
 | File | Responsibility | Talks to |
 |---|---|---|
 | `firstpr/cli.py` | Parses arguments, calls `run_agent`, writes the brief files | `agent`, `github` |
-| `firstpr/agent.py` | System prompt, the 7 tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace` |
+| `firstpr/agent.py` | System prompt, the tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace`, `sandbox` |
 | `firstpr/mcp_server.py` | Serves the same tools and prompt over MCP; writes briefs as they arrive | `agent`, MCP clients |
+| `firstpr/sandbox.py` | Per-repo Docker containers: start, run with timeout, network on/off, cleanup | `docker` CLI |
 | `firstpr/github.py` | Builds search queries and calls GitHub's issue search | GitHub REST API |
 | `firstpr/workspace.py` | Clones repos; read-only `list` / `read` / `grep` inside a clone | `git`, local disk |
 
@@ -103,6 +104,7 @@ flowchart TD
 |---|---|---|---|
 | `search_issues` | keywords, language, label, min_stars, limit | issue list with a body preview and repo stars | GitHub API calls |
 | `read_issue` | repo, number | body, comments, assignees, linked PRs | GitHub API calls |
+| `run_command` | repo, command, timeout_s, network | exit code + output tail | runs in the repo's Docker sandbox (only offered when Docker is running) |
 | `clone_repo` | `owner/name` | top-level file layout | shallow clone into `~/.firstpr/workspaces/` |
 | `list_files` | repo, path, depth | file tree (max 300 entries) | none |
 | `read_file` | repo, path, line range | numbered lines (max ~40 KB) | none |
@@ -124,7 +126,7 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 | Runaway loop or cost | `max_iterations` (default 40) | `run_agent` |
 | A tool fails | `ToolError` → returned as `is_error` so the model can recover instead of crashing | `guard()` in `agent.py` |
 | Model refuses a step | Server-side fallback to another model (`fallbacks="default"`) | `run_agent` |
-| Agent runs untrusted code | **It can't in v0.** v1 adds a locked-down Docker sandbox | [v1 design](design/v1-docker-sandbox.md) |
+| Agent runs untrusted code | Only inside a Docker container: repo copied in (no mounts), no network unless `network=true`, all capabilities dropped, CPU/RAM/process limits, per-command kill timeout, self-removing after 30 min | `sandbox.py`, [v1 design](design/v1-docker-sandbox.md) |
 
 ## Model settings
 

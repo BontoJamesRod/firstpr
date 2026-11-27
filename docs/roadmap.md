@@ -23,11 +23,11 @@ flowchart LR
 
 ## v1: verify by running
 Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
-- [ ] `run_command` tool that runs inside a Docker container
-- [ ] No network by default; CPU, memory and time limits
-- [ ] Dependency install step (network allowed only for that step)
-- [ ] `verified` field on `Brief`: `ran_tests`, `reproduced`, or `read_only`
-- [ ] Tests for the sandbox (skipped when Docker isn't installed)
+- [x] `run_command` tool that runs inside a Docker container
+- [x] No network by default; CPU, memory and time limits
+- [x] Dependency install step (network allowed only for that step)
+- [x] `verification` + `evidence` fields on `Brief`: `ran_tests`, `reproduced`, or `read_only`
+- [x] Tests for the sandbox (skipped when Docker isn't installed)
 
 **Done when:** a run produces at least one brief marked `reproduced`.
 

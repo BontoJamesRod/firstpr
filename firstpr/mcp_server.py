@@ -23,6 +23,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 
 from .agent import SYSTEM_PROMPT, Brief, make_tools
+from .sandbox import Sandbox
 from .github import GitHubClient
 from .workspace import Workspace
 
@@ -80,9 +81,15 @@ def _log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
 
-def build_server(workspace_dir: str | None = None, out_dir: str = "briefs") -> MCPServer:
+def build_server(
+    workspace_dir: str | None = None,
+    out_dir: str = "briefs",
+    sandbox: Sandbox | None = None,
+) -> MCPServer:
     writer = BriefWriter(out_dir)
-    tools = make_tools(GitHubClient(), Workspace(workspace_dir), [], _log, on_brief=writer)
+    tools = make_tools(
+        GitHubClient(), Workspace(workspace_dir), [], _log, on_brief=writer, sandbox=sandbox
+    )
 
     server = MCPServer("firstpr", instructions=SERVER_INSTRUCTIONS)
     for tool in tools:
@@ -111,5 +118,12 @@ def build_server(workspace_dir: str | None = None, out_dir: str = "briefs") -> M
     return server
 
 
-def serve(workspace_dir: str | None = None, out_dir: str = "briefs") -> None:
-    build_server(workspace_dir, out_dir).run("stdio")
+def serve(workspace_dir: str | None = None, out_dir: str = "briefs", use_sandbox: bool = True) -> None:
+    # Checked once at startup: if Docker starts later, restart the MCP client to get run_command.
+    sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
+    _log("firstpr: Docker sandbox " + ("on (run_command available)" if sandbox else "off"))
+    try:
+        build_server(workspace_dir, out_dir, sandbox).run("stdio")
+    finally:
+        if sandbox:
+            sandbox.close_all()

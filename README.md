@@ -45,9 +45,10 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 | `read_issue` | Reads the issue thread and linked PRs, so it skips work someone already claimed |
 | `clone_repo` | Shallow-clones a public repo into a local workspace |
 | `list_files` / `read_file` / `search_code` | Read-only code exploration, limited to the clone |
-| `submit_brief` | Saves a structured brief (written out as Markdown and JSON) |
+| `run_command` | Runs installs and tests inside a locked-down Docker sandbox (when Docker is running) |
+| `submit_brief` | Saves a structured brief with how it was verified (Markdown and JSON) |
 
-**Safety:** every path the agent passes in is checked so it can't leave its clone, including through `../` paths or symlinks. In v0 the agent can only read code, never run it.
+**Safety:** every path the agent passes in is checked so it can't leave its clone, including through `../` paths or symlinks. When Docker is running, the agent can also run the project's tests to reproduce the bug, but only inside a throwaway container with no network, no access to your files, and CPU, memory and time limits.
 
 ## Two ways to run it
 

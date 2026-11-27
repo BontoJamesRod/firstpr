@@ -12,6 +12,7 @@ from anthropic import beta_tool
 from anthropic.lib.tools import ToolError
 
 from .github import GitHubClient, build_query
+from .sandbox import Sandbox, SandboxError
 from .workspace import Workspace, WorkspaceError
 
 MODEL = "claude-opus-5-5"
@@ -65,13 +66,30 @@ the brief so the developer doesn't step on anyone.
 how the project is set up and tested.
 4. Drop candidates that turn out to be vague, already fixed in the code, too large for a \
 newcomer, or a poor fit for the profile. Say briefly why you dropped them.
-5. For each issue that holds up, call `submit_brief` once. Only cite files and functions you \
-actually opened. If you could not confirm something, say so in `open_questions` instead of \
-guessing.
+5. If you have a `run_command` tool, verify the strongest candidate by running it in its \
+sandbox (an isolated container holding the clone at /work). Install dependencies the way the \
+project's docs say, with network=true (only installs need the network). Then run the tests \
+closest to the issue, and if you can, reproduce the bug with a short command, e.g. \
+`python -c "..."` or a tiny test. Keep it focused: about 10 commands per issue. If setup fails \
+twice, stop and fall back to reading the code. Never put the reproduction into the brief as a \
+finished fix.
+6. For each issue that holds up, call `submit_brief` once. Only cite files and functions you \
+actually opened. Set `verification` honestly: "reproduced" only if you saw the bug happen, \
+"ran_tests" if the project's tests ran but you did not reproduce the bug, otherwise \
+"read_only". Put the exact commands and the key output lines in `evidence`, and put setup steps \
+that actually worked into `setup_steps`. If you could not confirm something, say so in \
+`open_questions` instead of guessing.
 
 Stop once you have submitted the requested number of briefs, or when you've run out of good \
 candidates. Finish with a two- or three-sentence summary of what you found.
 """
+
+
+VERIFICATION_LEVELS = {
+    "reproduced": "✅ bug reproduced in a sandbox",
+    "ran_tests": "🧪 tests ran in a sandbox (bug not reproduced)",
+    "read_only": "📖 by reading the code",
+}
 
 
 @dataclass
@@ -86,6 +104,8 @@ class Brief:
     setup_steps: list[str]
     suggested_approach: list[str]
     open_questions: list[str] = field(default_factory=list)
+    verification: str = "read_only"  # one of VERIFICATION_LEVELS
+    evidence: str = ""  # commands run in the sandbox + key output
 
     def to_markdown(self) -> str:
         def bullets(items: list[str], numbered: bool = False) -> str:
@@ -95,17 +115,22 @@ class Brief:
                 f"{i}. {x}" if numbered else f"- {x}" for i, x in enumerate(items, 1)
             )
 
+        evidence = (
+            f"## Evidence\n```text\n{self.evidence.strip()}\n```\n\n" if self.evidence.strip() else ""
+        )
         return (
             f"# {self.title}\n\n"
             f"**Repo:** [{self.repo}](https://github.com/{self.repo}) · "
             f"**Issue:** {self.issue_url} · **Difficulty:** {'★' * self.difficulty}"
-            f"{'☆' * (5 - self.difficulty)}\n\n"
+            f"{'☆' * (5 - self.difficulty)} · **Verified:** "
+            f"{VERIFICATION_LEVELS.get(self.verification, self.verification)}\n\n"
             f"## Why it fits you\n{self.fit_reason}\n\n"
             f"## What's going on\n{self.summary}\n\n"
             f"## Files to look at\n{bullets([f'`{p}`' for p in self.relevant_files])}\n\n"
             f"## Get it running\n{bullets(self.setup_steps, numbered=True)}\n\n"
             f"## Suggested approach\n{bullets(self.suggested_approach, numbered=True)}\n\n"
-            f"## Open questions\n{bullets(self.open_questions)}\n"
+            + evidence
+            + f"## Open questions\n{bullets(self.open_questions)}\n"
         )
 
 
@@ -124,18 +149,20 @@ def make_tools(
     briefs: list[Brief],
     log: Callable[[str], None],
     on_brief: Callable[[Brief], str | None] | None = None,
+    sandbox: Sandbox | None = None,
 ):
     """Build the agent's tools. They share the GitHub client, workspace and brief list.
 
     `on_brief` runs after each submitted brief (e.g. to write it to disk); a string it
     returns is appended to the tool result so the model knows where the brief went.
+    `run_command` is only offered when a `sandbox` is given (i.e. Docker is running).
     """
 
     def guard(fn):
         # Turn expected failures into ToolError so Claude sees a clean message and can recover.
         try:
             return fn()
-        except (WorkspaceError, httpx.HTTPError) as e:
+        except (WorkspaceError, SandboxError, httpx.HTTPError) as e:
             raise ToolError(str(e)) from e
 
     @beta_tool
@@ -238,6 +265,8 @@ def make_tools(
         setup_steps: list[str],
         suggested_approach: list[str],
         open_questions: list[str],
+        verification: str = "read_only",
+        evidence: str = "",
     ) -> str:
         """Submit a finished starter brief for one checked issue. Call once per issue.
 
@@ -252,7 +281,19 @@ def make_tools(
             setup_steps: Commands/steps to install, run, and test the project, from its docs.
             suggested_approach: Ordered steps for a fix. Stay at the level of a hint, not a full patch.
             open_questions: Anything you couldn't confirm, or should ask maintainers first.
+            verification: "reproduced" (you saw the bug happen in the sandbox), "ran_tests"
+                (the project's tests ran in the sandbox, bug not reproduced) or "read_only".
+            evidence: For sandbox runs, the exact commands and the key output lines. Empty for
+                read_only.
         """
+        if verification not in VERIFICATION_LEVELS:
+            raise ToolError(
+                f"verification must be one of {', '.join(VERIFICATION_LEVELS)}; got {verification!r}"
+            )
+        if verification != "read_only" and not evidence.strip():
+            raise ToolError("verification other than read_only needs evidence (commands + output)")
+        if verification != "read_only" and sandbox is None:
+            raise ToolError("no sandbox ran in this session, so verification must be read_only")
         brief = Brief(
             repo=repo,
             issue_url=issue_url,
@@ -264,6 +305,8 @@ def make_tools(
             setup_steps=setup_steps,
             suggested_approach=suggested_approach,
             open_questions=open_questions,
+            verification=verification,
+            evidence=evidence,
         )
         briefs.append(brief)
         log(f"✅ brief: {repo} — {title}")
@@ -274,7 +317,38 @@ def make_tools(
             return f"Brief saved. Written to {where}"
         return f"Brief #{len(briefs)} saved."
 
-    return [search_issues, read_issue, clone_repo, list_files, read_file, search_code, submit_brief]
+    @beta_tool
+    def run_command(repo: str, command: str, timeout_s: int = 120, network: bool = False) -> str:
+        """Run a shell command in the repo's sandbox: an isolated Linux container with the
+        clone at /work. The sandbox starts on first use (the repo must be cloned first).
+
+        Network is off unless network=true; use that only for dependency installs. Output is
+        the exit code and the last ~8,000 characters of stdout+stderr.
+
+        Args:
+            repo: Repository in "owner/name" form (must be cloned first).
+            command: Shell command run with `sh -c` in /work, e.g. "pip install -e ." or
+                "python -m pytest tests/test_x.py -x -q".
+            timeout_s: Seconds before the command is killed (5-600).
+            network: Allow network access for this one command (installs only).
+        """
+        net = " [network]" if network else ""
+        log(f"🧪 run{net}: {repo} $ {command}")
+
+        def go() -> str:
+            if not (ws.repo_dir(repo) / ".git").exists():
+                raise WorkspaceError(f"{repo} is not cloned yet; call clone_repo first")
+            started = sandbox.start(repo, ws.repo_dir(repo))
+            result = sandbox.run(repo, command, timeout_s, network)
+            prefix = "" if started.endswith("already running.") else started + "\n\n"
+            return prefix + result.render()
+
+        return guard(go)
+
+    tools = [search_issues, read_issue, clone_repo, list_files, read_file, search_code, submit_brief]
+    if sandbox is not None:
+        tools.insert(-1, run_command)
+    return tools
 
 
 def run_agent(
@@ -286,11 +360,14 @@ def run_agent(
     effort: str = "high",
     log: Callable[[str], None] = print,
     client: anthropic.Anthropic | None = None,
+    use_sandbox: bool = True,
 ) -> tuple[list[Brief], str, Usage]:
     """Run the agent. Returns (briefs, final summary text, token usage)."""
     client = client or anthropic.Anthropic()
     briefs: list[Brief] = []
-    tools = make_tools(GitHubClient(), Workspace(workspace_dir), briefs, log)
+    sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
+    log("🐳 Docker sandbox: on" if sandbox else "📖 Docker sandbox: off (read-only verification)")
+    tools = make_tools(GitHubClient(), Workspace(workspace_dir), briefs, log, sandbox=sandbox)
 
     task = build_task(profile, count, language)
 
@@ -310,12 +387,16 @@ def run_agent(
 
     final = None
     usage = Usage()
-    for message in runner:
-        final = message
-        usage.add(message.usage)
-        for block in message.content:
-            if block.type == "text" and block.text.strip() and message.stop_reason == "tool_use":
-                log(f"💭 {block.text.strip()}")
+    try:
+        for message in runner:
+            final = message
+            usage.add(message.usage)
+            for block in message.content:
+                if block.type == "text" and block.text.strip() and message.stop_reason == "tool_use":
+                    log(f"💭 {block.text.strip()}")
+    finally:
+        if sandbox:
+            sandbox.close_all()
 
     summary = ""
     if final is not None:

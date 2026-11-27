@@ -1,6 +1,6 @@
 # Design: v1 Docker sandbox
 
-**Status:** proposed · **Milestone:** v1
+**Status:** implemented (`firstpr/sandbox.py`, `run_command` tool) · **Milestone:** v1
 
 ## Problem
 
@@ -55,17 +55,26 @@ end), capped at about 8 KB.
 
 | Rule | Docker flag |
 |---|---|
-| No network unless explicitly allowed for installs | `--network none` (use a separate container to install) |
-| Resource limits | `--memory 2g --cpus 2 --pids-limit 256` |
-| Not root | `--user 1000:1000` |
+| No network unless explicitly allowed for installs | disconnected from `bridge` right after start; `network=true` connects for that one command only |
+| Resource limits | `--memory 2g --cpus 2 --pids-limit 512` |
 | No privilege escalation | `--security-opt no-new-privileges --cap-drop ALL` |
-| Repo is copied in, never your real folders | copy into the container, no host mounts other than the clone |
-| Always cleaned up | `try/finally` → `docker rm -f`; container label `firstpr=1` for cleanup |
-| Hard time limit | per-command timeout and a total sandbox lifetime cap |
+| Repo is copied in, never your real folders | `docker cp`; no mounts at all |
+| Always cleaned up | `--rm`, `try/finally` and `atexit` → `docker rm -f`; label `firstpr.sandbox=1` |
+| Hard time limit | `timeout -s KILL` *inside* the container per command (killing the docker CLI alone leaves the process running); the container's main process is `sleep 1800`, so it removes itself after 30 minutes |
 
-**Network for installs:** dependency install needs the internet, and running tests shouldn't
-have it. Approach: install in a container *with* network and save it as an image
-(`docker commit`), then run tests in a fresh container from that image with `--network none`.
+**Network for installs (as built):** the container starts on the default bridge and is
+disconnected immediately. A `network=true` command runs `docker network connect`, the command,
+then `docker network disconnect` (in a `finally`). Simpler than the commit-an-image approach
+first proposed, with the same effect: tests never have network unless the agent asks for it.
+A container started with `--network none` can't be connected later, which is why it starts on
+`bridge`.
+
+**Root inside the container (deviation from the proposal):** the proposal said
+`--user 1000:1000`. `docker cp` makes the copied files root-owned, and with `--cap-drop ALL` a
+non-root user couldn't make them writable, so installs and tests that write files would fail.
+The container runs as root but with **every capability dropped**, `no-new-privileges`, no
+mounts and no network, which keeps it far from the host. Revisit with a pre-built image that
+copies files with `--chown`.
 
 ## Images
 
@@ -87,6 +96,7 @@ plus a short output excerpt). Show it as a badge at the top of the Markdown brie
   available, which run `python -c "print(1)"` in a real container
 
 ## Open questions
-- Use the `docker` Python SDK or the `docker` command through `subprocess`? (Leaning
-  subprocess: no extra dependency, and easy to fake in tests.)
+- ~~Use the `docker` Python SDK or the `docker` command through `subprocess`?~~ Decided:
+  subprocess. No extra dependency, and tests inject a fake runner.
 - Cache installed images per repo and commit, so re-runs are fast?
+- Non-root user via a pre-built image (see "Root inside the container" above).

@@ -37,6 +37,7 @@ def cmd_find(args: argparse.Namespace) -> int:
         language=args.language,
         workspace_dir=args.workspace,
         max_iterations=args.max_iterations,
+        use_sandbox=not args.no_sandbox,
         effort=args.effort,
     )
     out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -69,7 +70,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     """Serve the tools over MCP (stdio). Claude Code starts this for you."""
     from .mcp_server import serve
 
-    serve(args.workspace, args.out)
+    serve(args.workspace, args.out, use_sandbox=not args.no_sandbox)
     return 0
 
 
@@ -111,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--max-iterations", type=int, default=40)
     f.add_argument("--workspace", default=None, help="where repos get cloned (default ~/.firstpr/workspaces)")
     f.add_argument("--out", default="briefs", help="where briefs get written")
+    f.add_argument("--no-sandbox", action="store_true", help="never run project code, even if Docker is up")
     f.set_defaults(func=cmd_find)
 
     s = sub.add_parser("search", help="search issues without the agent (no API key needed)")
@@ -123,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     m = sub.add_parser("mcp", help="serve the FirstPR tools over MCP (used by Claude Code)")
     m.add_argument("--workspace", default=None, help="default ~/.firstpr/workspaces")
     m.add_argument("--out", default="briefs")
+    m.add_argument("--no-sandbox", action="store_true", help="don't offer run_command")
     m.set_defaults(func=cmd_mcp)
 
     sc = sub.add_parser("setup-claude", help="write .mcp.json so Claude Code can use FirstPR")

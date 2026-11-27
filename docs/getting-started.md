@@ -96,7 +96,7 @@ claude
 > `powershell -ExecutionPolicy Bypass -File scripts\claude-window.ps1`.
 - The first time, Claude Code asks whether to trust the `firstpr` MCP server from
   `.mcp.json`. Choose **yes**.
-- Type `/mcp` to check that `firstpr` shows as connected with 7 tools.
+- Type `/mcp` to check that `firstpr` shows as connected with 7 tools (8 if Docker Desktop is running: `run_command` is added).
 - Start a run with the project's slash command (from `.claude/commands/find-issues.md`), and
   describe yourself in plain words after it, without quotes:
   ```
@@ -190,7 +190,7 @@ folder whenever you like.
 | Command | Meaning |
 |---|---|
 | `firstpr setup-claude [--dir .]` | Write `.mcp.json` for Claude Code |
-| `firstpr mcp [--workspace W] [--out O]` | Serve the 7 tools over MCP (stdio). Claude Code starts this for you, so you rarely run it by hand |
+| `firstpr mcp [--workspace W] [--out O]` | Serve the tools over MCP (stdio); `--no-sandbox` hides `run_command`. Claude Code starts this for you, so you rarely run it by hand |
 
 ### `firstpr search`, a plain GitHub search with no AI
 | Arg/flag | Default | Meaning |

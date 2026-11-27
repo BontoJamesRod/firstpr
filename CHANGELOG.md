@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+- **v1: Docker sandbox.** New `run_command` tool runs installs and tests for a cloned repo in a
+  disposable container: repo copied in (no mounts), network only for commands that ask for it,
+  all capabilities dropped, CPU/RAM/process limits, per-command kill timeout, self-removal after
+  30 minutes. Offered only when Docker is running (`--no-sandbox` turns it off). Briefs gain
+  `verification` (`reproduced` / `ran_tests` / `read_only`) and `evidence`; claiming
+  `reproduced` without evidence, or without a sandbox, is rejected
 - Fix: the star filter spent ~30 of the 60 unauthenticated GitHub requests per hour, so
   `read_issue` got rate-limited. Stars now come from one batched repository search (0 core
   requests). Rate-limit errors say when the limit resets and suggest `GITHUB_TOKEN`
