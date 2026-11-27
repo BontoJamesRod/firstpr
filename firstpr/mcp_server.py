@@ -1,0 +1,109 @@
+"""FirstPR as an MCP server.
+
+Exposes the same six tools the API agent uses, so any MCP client (Claude Code, Claude
+Desktop, ...) can be the "brain". With Claude Code this runs on your Claude subscription,
+with no API key needed.
+
+Run with `firstpr mcp`. It speaks MCP over stdio, so all logging goes to stderr.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import re
+import sys
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from anthropic.lib.tools import ToolError as AnthropicToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError as McpToolError
+
+from .agent import SYSTEM_PROMPT, Brief, build_task, make_tools
+from .github import GitHubClient
+from .workspace import Workspace
+
+SERVER_INSTRUCTIONS = (
+    "FirstPR tools find beginner-friendly GitHub issues and let you verify them against the "
+    "real code. Use them via the `find_issues` prompt, or follow this workflow:\n\n" + SYSTEM_PROMPT
+)
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
+
+
+class BriefWriter:
+    """Writes each brief to disk the moment it's submitted (one run folder per server start)."""
+
+    def __init__(self, out_dir: Path | str):
+        self.base = Path(out_dir).resolve()
+        self.run_dir: Path | None = None
+        self.briefs: list[Brief] = []
+
+    def __call__(self, brief: Brief) -> str:
+        if self.run_dir is None:
+            self.run_dir = self.base / datetime.now().strftime("%Y%m%d-%H%M%S")
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+        n = len(list(self.run_dir.glob("*.md"))) + 1
+        path = self.run_dir / f"{n:02d}-{_slug(brief.repo + '-' + brief.title)}.md"
+        path.write_text(brief.to_markdown(), encoding="utf-8")
+        self.briefs.append(brief)
+        (self.run_dir / "briefs.json").write_text(
+            json.dumps([asdict(b) for b in self.briefs], indent=2), encoding="utf-8"
+        )
+        return str(path)
+
+
+def _mcp_errors(fn: Callable) -> Callable:
+    """Re-raise our expected failures as MCP's ToolError.
+
+    MCP only forwards the message of its own ToolError to the client; anything else becomes
+    a bare "Error executing tool", and the model loses the hint it needs to recover.
+    `functools.wraps` keeps the signature and docstring, so the schema is unchanged.
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except AnthropicToolError as e:
+            raise McpToolError(str(e)) from e
+
+    return wrapper
+
+
+def _log(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
+
+
+def build_server(workspace_dir: str = "workspaces", out_dir: str = "briefs") -> MCPServer:
+    writer = BriefWriter(out_dir)
+    tools = make_tools(GitHubClient(), Workspace(workspace_dir), [], _log, on_brief=writer)
+
+    server = MCPServer("firstpr", instructions=SERVER_INSTRUCTIONS)
+    for tool in tools:
+        # tool.func is the original typed function: MCP builds the schema from its signature
+        # and docstring, exactly as the Anthropic SDK does. One definition, two backends.
+        server.add_tool(_mcp_errors(tool.func), name=tool.name)
+
+    @server.prompt(name="find_issues", description="Find and verify good first issues for a developer")
+    def find_issues(profile: str, count: str = "1", language: str = "") -> str:
+        """Start a FirstPR run.
+
+        Args:
+            profile: Who the developer is, e.g. "beginner, knows Python and some Flask".
+            count: How many briefs to produce.
+            language: Preferred repository language, e.g. "python". Optional.
+        """
+        n = int(count) if str(count).isdigit() else 1
+        return SYSTEM_PROMPT + "\n\n" + build_task(profile, n, language)
+
+    return server
+
+
+def serve(workspace_dir: str = "workspaces", out_dir: str = "briefs") -> None:
+    build_server(workspace_dir, out_dir).run("stdio")

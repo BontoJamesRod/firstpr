@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 .env
+# machine-specific (absolute paths); generate with `firstpr setup-claude`
+.mcp.json
 workspaces/
 briefs/
 *.egg-info/

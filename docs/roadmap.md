@@ -16,6 +16,7 @@ flowchart LR
 - [x] Shallow clone and read-only exploration tools, sandboxed to the clone
 - [x] Structured briefs (Markdown + JSON)
 - [x] Offline test suite
+- [x] MCP server (`firstpr mcp`), so Claude Code can run the agent with no API key
 - [ ] **First real run.** Save one example brief into `docs/examples/` and a terminal
       screenshot or GIF into the README
 

@@ -104,8 +104,27 @@ class Brief:
         )
 
 
-def make_tools(gh: GitHubClient, ws: Workspace, briefs: list[Brief], log: Callable[[str], None]):
-    """Build the agent's tools. They share the GitHub client, workspace and brief list."""
+def build_task(profile: str, count: int = 3, language: str = "") -> str:
+    """The user message that starts a run (shared by the API agent and the MCP prompt)."""
+    return (
+        f"Developer profile: {profile}\n"
+        + (f"Preferred language: {language}\n" if language else "")
+        + f"Find and verify {count} issue(s) for this developer, then submit a brief for each."
+    )
+
+
+def make_tools(
+    gh: GitHubClient,
+    ws: Workspace,
+    briefs: list[Brief],
+    log: Callable[[str], None],
+    on_brief: Callable[[Brief], str | None] | None = None,
+):
+    """Build the agent's tools. They share the GitHub client, workspace and brief list.
+
+    `on_brief` runs after each submitted brief (e.g. to write it to disk); a string it
+    returns is appended to the tool result so the model knows where the brief went.
+    """
 
     def guard(fn):
         # Turn expected failures into ToolError so Claude sees a clean message and can recover.
@@ -226,7 +245,8 @@ def make_tools(gh: GitHubClient, ws: Workspace, briefs: list[Brief], log: Callab
         )
         briefs.append(brief)
         log(f"✅ brief: {repo} — {title}")
-        return f"Brief #{len(briefs)} saved."
+        where = on_brief(brief) if on_brief else None
+        return f"Brief #{len(briefs)} saved." + (f" Written to {where}" if where else "")
 
     return [search_issues, clone_repo, list_files, read_file, search_code, submit_brief]
 
@@ -246,11 +266,7 @@ def run_agent(
     briefs: list[Brief] = []
     tools = make_tools(GitHubClient(), Workspace(workspace_dir), briefs, log)
 
-    task = (
-        f"Developer profile: {profile}\n"
-        + (f"Preferred language: {language}\n" if language else "")
-        + f"Find and verify {count} issue(s) for this developer, then submit a brief for each."
-    )
+    task = build_task(profile, count, language)
 
     runner = client.beta.messages.tool_runner(
         model=MODEL,

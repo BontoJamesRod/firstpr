@@ -2,6 +2,19 @@
 
 This guide takes you from a fresh clone to a working agent run.
 
+## Two ways to run the agent
+
+FirstPR's tools can be driven by two different "brains". The tools, guardrails and briefs are
+identical either way.
+
+| | **A. Claude Code + MCP** (recommended) | **B. Claude API** |
+|---|---|---|
+| What runs the loop | Claude Code, connected to `firstpr mcp` | `firstpr find` (our own loop) |
+| What it costs | Nothing extra; uses your Claude subscription | Pay per token (API key + credits) |
+| Good for | Your own use, demos, development | A hosted public app, automation, the eval suite |
+
+Steps 1–2 below are the same for both. Then follow **4A** or **3–4 (B)**.
+
 ## What you need
 
 | Tool | Version | Needed for |
@@ -53,7 +66,45 @@ weecology/DeepForest#999  Fix 'Working with deepforest data' docs page
   https://github.com/weecology/DeepForest/issues/999
 ```
 
-## 3. Add your keys
+## 4A. Run with Claude Code (no API key)
+
+**One-time setup**
+
+1. Install the Claude Code command-line tool and log in with your normal Claude account:
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex     # Windows (PowerShell)
+   ```
+   ```bash
+   curl -fsSL https://claude.ai/install.sh | bash   # macOS / Linux
+   ```
+   Open a **new** terminal, run `claude` once, and choose to log in with your Claude account.
+2. In the project folder, with the virtual environment active:
+   ```bash
+   firstpr setup-claude
+   ```
+   This writes `.mcp.json`, which tells Claude Code how to start the FirstPR MCP server with
+   your Python. It's git-ignored because it holds paths specific to your machine.
+
+**Each run**
+
+```bash
+claude
+```
+- The first time, Claude Code asks whether to trust the `firstpr` MCP server from
+  `.mcp.json`. Choose **yes**.
+- Type `/mcp` to check that `firstpr` shows as connected with 6 tools.
+- Start a run with the built-in prompt, then approve the tool calls as they come (or allow
+  `firstpr` tools for the session):
+  ```
+  /mcp__firstpr__find_issues "beginner, comfortable with Python" 1 python
+  ```
+  The arguments are profile, count and language. Or just ask in plain words: *"Use the
+  firstpr tools to find 1 good first issue for a beginner who knows Python."*
+
+Briefs land in `briefs/<timestamp>/` as they're submitted. The *Claude Desktop* app's
+Claude Code sessions in this folder pick up `.mcp.json` too.
+
+## 3. Add your keys (option B only)
 
 Copy `.env.example` to `.env` and paste your key after `ANTHROPIC_API_KEY=`. `.env` is in
 `.gitignore`, so it's never committed. FirstPR loads `.env` automatically from the folder you
@@ -74,7 +125,7 @@ export GITHUB_TOKEN=ghp_...      # optional
 ```
 
 
-## 4. Run the agent
+## 4B. Run the agent with the API
 
 ```bash
 firstpr find --profile "beginner, comfortable with Python, some Flask" --count 2
@@ -128,6 +179,12 @@ folder whenever you like.
 | `--workspace` | `workspaces` | Where repos get cloned |
 | `--out` | `briefs` | Where briefs get written |
 
+### `firstpr mcp` and `firstpr setup-claude`
+| Command | Meaning |
+|---|---|
+| `firstpr setup-claude [--dir .]` | Write `.mcp.json` for Claude Code |
+| `firstpr mcp [--workspace W] [--out O]` | Serve the 6 tools over MCP (stdio). Claude Code starts this for you, so you rarely run it by hand |
+
 ### `firstpr search`, a plain GitHub search with no AI
 | Arg/flag | Default | Meaning |
 |---|---|---|
@@ -150,5 +207,7 @@ experiment, and check the usage page at console.anthropic.com.
 | `GitHub rejected GITHUB_TOKEN (401)` | The token in `.env` is wrong or expired. Fix it, or comment the line out |
 | `403` or `rate limit` from GitHub | Wait a minute, or set `GITHUB_TOKEN` |
 | `clone timed out` | The repo is huge or the network is slow. The agent skips it and moves on |
+| `/mcp` shows `firstpr` as failed | Run `firstpr setup-claude` again from the project folder with the virtual environment active, then restart `claude` |
+| `claude` not recognized after installing | Open a new terminal so it picks up the updated PATH |
 | `firstpr: command not found` | The virtual environment isn't active. Run the activate command from step 1 |
 | `(stopped after hitting max_iterations=40)` | Raise `--max-iterations` or lower `--count` |

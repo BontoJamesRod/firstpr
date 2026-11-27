@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+- **MCP server:** `firstpr mcp` serves the six tools plus a `find_issues` prompt over MCP;
+  `firstpr setup-claude` writes `.mcp.json`. Run the agent from Claude Code with no API key
 - `.env` is loaded automatically; a clear message appears when `ANTHROPIC_API_KEY` is missing
 - Each `find` run ends with token usage and an estimated cost
 - Fix: an unfilled `GITHUB_TOKEN` placeholder no longer breaks GitHub search with a 401

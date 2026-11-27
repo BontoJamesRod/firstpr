@@ -20,7 +20,34 @@ flowchart LR
     B --> U
 ```
 
-## The agent loop
+## Two brains, one toolbox
+
+The six tools are defined **once** (`make_tools()` in `agent.py`) and served two ways:
+
+```mermaid
+flowchart TB
+    subgraph tools["make_tools(): one definition"]
+        T1[search_issues] & T2[clone_repo] & T3[list_files] & T4[read_file] & T5[search_code] & T6[submit_brief]
+    end
+    subgraph A["Backend A: MCP (free with a Claude subscription)"]
+        CC[Claude Code] <-->|MCP over stdio| M[mcp_server.py<br/>firstpr mcp]
+    end
+    subgraph B["Backend B: Claude API (pay per token)"]
+        R[agent.py run_agent<br/>SDK tool runner] <-->|HTTPS| API[Claude API]
+    end
+    M --> tools
+    R --> tools
+```
+
+- **Backend A:** `mcp_server.py` registers each tool's original Python function with
+  `MCPServer.add_tool`, so the schema comes from the same type hints and docstring. A small
+  wrapper converts our `ToolError` into MCP's `ToolError`; MCP forwards the message of its own
+  error type only, and anything else reaches the model as a bare "Error executing tool". The
+  system prompt is exposed as the MCP prompt `find_issues` and as the server's instructions.
+  Briefs are written to disk the moment they're submitted.
+- **Backend B:** the SDK tool runner drives the loop described below.
+
+## The agent loop (backend B)
 
 This is what happens on every run. The loop is driven by the Anthropic SDK's **tool runner**
 (`client.beta.messages.tool_runner`). Each turn, Claude either asks for one or more tool calls
@@ -66,6 +93,7 @@ flowchart TD
 |---|---|---|
 | `firstpr/cli.py` | Parses arguments, calls `run_agent`, writes the brief files | `agent`, `github` |
 | `firstpr/agent.py` | System prompt, the 6 tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace` |
+| `firstpr/mcp_server.py` | Serves the same tools and prompt over MCP; writes briefs as they arrive | `agent`, MCP clients |
 | `firstpr/github.py` | Builds search queries and calls GitHub's issue search | GitHub REST API |
 | `firstpr/workspace.py` | Clones repos; read-only `list` / `read` / `grep` inside a clone | `git`, local disk |
 

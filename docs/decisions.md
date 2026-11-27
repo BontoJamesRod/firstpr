@@ -38,6 +38,17 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 008: Ship the tools as an MCP server, too
+**Decision:** Add `firstpr mcp`, which serves the same six tools and the system prompt over
+the Model Context Protocol, so Claude Code (on a Claude subscription) can run the agent.
+**Why:** The API is billed per token, separately from a Claude subscription. MCP gives a free
+way to run and develop the agent, and it makes FirstPR usable from any MCP client.
+**How we avoid duplication:** both backends register the *same* Python functions; only the
+loop differs.
+**Trade-off:** In backend A, Claude Code owns the loop, so `--effort`, `max_iterations` and
+the cost line apply only to backend B. A subscription can't serve a public web app, so v2
+still needs the API or another provider.
+
 ## 007: Model and settings
 **Decision:** `claude-opus-5-5`, adaptive thinking, effort exposed as `--effort`, server-side
 refusal fallback.

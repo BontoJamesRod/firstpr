@@ -7,7 +7,10 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/agent.py`: system prompt, the six `@beta_tool` tools, `run_agent()` (Claude tool runner loop)
 - `firstpr/github.py`: GitHub REST issue search (`build_query`, `GitHubClient`, `Issue`)
 - `firstpr/workspace.py`: shallow clone and read-only file access, sandboxed to the clone dir
-- `firstpr/cli.py`: `firstpr find` (agent) and `firstpr search` (no LLM)
+- `firstpr/mcp_server.py`: the same tools + `find_issues` prompt over MCP (`mcp` 2.x `MCPServer`)
+- `firstpr/cli.py`: `find` (API agent), `search` (no LLM), `mcp` (MCP server), `setup-claude` (.mcp.json)
+- Both backends share `make_tools()`; never define a tool twice. MCP tools must raise MCP's
+  `ToolError` (the `_mcp_errors` wrapper handles this) or the error text is hidden from the model
 - `tests/test_core.py`: offline tests (no network, no API key)
 
 ## Docs (keep them in sync with the code)

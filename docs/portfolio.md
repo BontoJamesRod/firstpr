@@ -8,7 +8,8 @@ placeholders with real numbers as soon as you have them.
 **Now (v0)**
 > Built **FirstPR**, an autonomous AI agent (Python, Claude API tool use, GitHub REST API) that
 > searches open-source issues, clones and explores repositories, and writes structured
-> contributor briefs; sandboxed file access against path-traversal and symlink escapes.
+> contributor briefs; tools served both through a custom agent loop and as an **MCP server**
+> usable from Claude Code; sandboxed file access against path-traversal and symlink escapes.
 
 **After v1**
 > ...and verifies issues by running project test suites inside locked-down Docker containers

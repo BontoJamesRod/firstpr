@@ -40,6 +40,16 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 
 **Safety:** every path the agent passes in is checked so it can't leave its clone, including through `../` paths or symlinks. In v0 the agent can only read code, never run it.
 
+## Two ways to run it
+
+- **With Claude Code (no API key):** `firstpr setup-claude`, then run `claude` in the project
+  folder and use `/mcp__firstpr__find_issues`. FirstPR is an **MCP server**, so it runs on your
+  Claude subscription.
+- **With the Claude API:** `firstpr find --profile "..."`, which runs our own agent loop
+  (pay per token).
+
+Full steps: [docs/getting-started.md](docs/getting-started.md).
+
 ## Quick start
 
 ```bash
@@ -62,4 +72,4 @@ pytest
 - [ ] Memory: skip repos and issues you've already seen, and learn from the briefs you accept or reject
 
 ## Tech
-Python · Claude API (tool runner, adaptive thinking) · GitHub REST API · git · pytest
+Python · Claude API (tool runner, adaptive thinking) · MCP (Model Context Protocol) server · GitHub REST API · git · pytest

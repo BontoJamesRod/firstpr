@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -64,6 +65,40 @@ def cmd_search(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    """Serve the tools over MCP (stdio). Claude Code starts this for you."""
+    from .mcp_server import serve
+
+    serve(args.workspace, args.out)
+    return 0
+
+
+def mcp_config(project_dir: Path) -> dict:
+    """The .mcp.json entry that lets Claude Code launch FirstPR with this Python."""
+    project_dir = project_dir.resolve()
+    return {
+        "mcpServers": {
+            "firstpr": {
+                "type": "stdio",
+                "command": sys.executable,
+                "args": [
+                    "-m", "firstpr", "mcp",
+                    "--workspace", str(project_dir / "workspaces"),
+                    "--out", str(project_dir / "briefs"),
+                ],
+            }
+        }
+    }
+
+
+def cmd_setup_claude(args: argparse.Namespace) -> int:
+    path = Path(args.dir).resolve() / ".mcp.json"
+    path.write_text(json.dumps(mcp_config(path.parent), indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {path}")
+    print("Claude Code in this folder can now use the FirstPR tools (check with `claude mcp list`).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="firstpr", description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -84,6 +119,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--label", default="good first issue")
     s.add_argument("--limit", type=int, default=10)
     s.set_defaults(func=cmd_search)
+
+    m = sub.add_parser("mcp", help="serve the FirstPR tools over MCP (used by Claude Code)")
+    m.add_argument("--workspace", default="workspaces")
+    m.add_argument("--out", default="briefs")
+    m.set_defaults(func=cmd_mcp)
+
+    sc = sub.add_parser("setup-claude", help="write .mcp.json so Claude Code can use FirstPR")
+    sc.add_argument("--dir", default=".", help="project folder (default: current folder)")
+    sc.set_defaults(func=cmd_setup_claude)
 
     args = p.parse_args(argv)
     # Read ANTHROPIC_API_KEY / GITHUB_TOKEN from ./.env; real environment variables win.
