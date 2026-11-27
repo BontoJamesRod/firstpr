@@ -8,6 +8,8 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/github.py`: GitHub REST issue search (`build_query`, `GitHubClient`, `Issue`)
 - `firstpr/workspace.py`: shallow clone and read-only file access, sandboxed to the clone dir
 - `firstpr/mcp_server.py`: the same tools + `find_issues` prompt over MCP (`mcp` 2.x `MCPServer`)
+- `firstpr/memory.py`: ~/.firstpr/memory.json of briefed/taken/rejected issues; annotates search
+  results, recorded by submit_brief; off in eval mode and when FIRSTPR_MEMORY=off
 - `firstpr/evals.py`: `firstpr eval build|run|score` (dataset of fixed issues, `claude -p` runner, scoring)
 - `firstpr/sandbox.py`: Docker sandbox behind `run_command` (only offered when Docker is up; tests fake the docker CLI)
 - `firstpr/cli.py`: `find` (API agent), `search` (no LLM), `mcp` (MCP server), `setup-claude` (.mcp.json)

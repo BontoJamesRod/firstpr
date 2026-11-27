@@ -94,6 +94,7 @@ flowchart TD
 | `firstpr/cli.py` | Parses arguments, calls `run_agent`, writes the brief files | `agent`, `github` |
 | `firstpr/agent.py` | System prompt, the tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace`, `sandbox` |
 | `firstpr/mcp_server.py` | Serves the same tools and prompt over MCP; writes briefs as they arrive | `agent`, MCP clients |
+| `firstpr/memory.py` | Remembers briefed / taken / rejected issues; marks them in search results | `~/.firstpr/memory.json` |
 | `firstpr/sandbox.py` | Per-repo Docker containers: start, run with timeout, network on/off, cleanup | `docker` CLI |
 | `firstpr/github.py` | Builds search queries and calls GitHub's issue search | GitHub REST API |
 | `firstpr/workspace.py` | Clones repos; read-only `list` / `read` / `grep` inside a clone | `git`, local disk |

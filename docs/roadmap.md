@@ -61,5 +61,5 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 **Done when:** the README shows real numbers, e.g. "names the right file in 72% of issues".
 
 ## Memory
-- [ ] Remember repos and issues already briefed, and skip them
-- [ ] `firstpr feedback <brief> --good/--bad`, so future runs rank by your feedback
+- [x] Remember issues already briefed, taken or rejected, and skip them ([design](design/memory.md))
+- [x] `firstpr memory mark <issue> taken|rejected` (ranking by feedback: later)

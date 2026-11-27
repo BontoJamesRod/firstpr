@@ -38,7 +38,7 @@ A small local record of issues FirstPR has already handled, so that:
   explain what it skipped.
 - CLI: `firstpr memory list`, `firstpr memory mark <owner/name#N> taken|rejected|forget`.
 - Writes are atomic (write to a temp file, then rename), so a crash can't corrupt the file.
-- `FIRSTPR_MEMORY=off` (or `--no-memory`) disables it.
+- `FIRSTPR_MEMORY=off` disables it.
 
 ## Testing
 

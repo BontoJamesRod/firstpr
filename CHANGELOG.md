@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- **Memory:** FirstPR remembers issues it briefed (and ones you mark taken or rejected with
+  `firstpr memory mark`), flags them in search results so the agent skips them, and lists them
+  with `firstpr memory list`. Off in eval mode; `FIRSTPR_MEMORY=off` disables it
 - Code formatted with ruff; CI now runs `ruff check` and `ruff format --check`
 - **v3: evaluation suite.** `firstpr eval build` collects closed issues and the merged PRs
   that fixed them; `firstpr eval run` has the agent brief each one on the pre-fix commit through

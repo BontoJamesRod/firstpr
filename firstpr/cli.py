@@ -168,6 +168,31 @@ def cmd_setup_claude(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory(args: argparse.Namespace) -> int:
+    from .memory import Memory, describe, issue_id_from_url
+
+    mem = Memory()
+    if args.memory_command == "list":
+        items = sorted(mem.all().items(), key=lambda kv: kv[1].get("at", ""), reverse=True)
+        if not items:
+            print(f"Memory is empty ({mem.path})")
+        for issue_id, entry in items:
+            print(f"{issue_id:45} {describe(entry)}")
+        return 0
+    issue_id = issue_id_from_url(args.issue) or args.issue
+    try:
+        if args.memory_command == "forget":
+            found = mem.forget(issue_id)
+            print(f"Forgot {issue_id}" if found else f"{issue_id} wasn't in memory")
+            return 0 if found else 1
+        mem.record(issue_id, args.status)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    print(f"{issue_id}: {args.status}")
+    return 0
+
+
 SECRET_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN")
 
 
@@ -243,6 +268,17 @@ def main(argv: list[str] | None = None) -> int:
     es = evs.add_parser("score", help="(re)score a run folder")
     es.add_argument("run")
     es.set_defaults(func=cmd_eval_score)
+
+    me = sub.add_parser("memory", help="issues FirstPR has handled (skipped in future searches)")
+    mes = me.add_subparsers(dest="memory_command", required=True)
+    mes.add_parser("list", help="show remembered issues").set_defaults(func=cmd_memory)
+    mm = mes.add_parser("mark", help="mark an issue as taken (you're on it) or rejected")
+    mm.add_argument("issue", help="owner/name#123 or the issue URL")
+    mm.add_argument("status", choices=["taken", "rejected", "briefed"])
+    mm.set_defaults(func=cmd_memory)
+    mf = mes.add_parser("forget", help="remove an issue from memory")
+    mf.add_argument("issue", help="owner/name#123 or the issue URL")
+    mf.set_defaults(func=cmd_memory)
 
     sc = sub.add_parser("setup-claude", help="write .mcp.json so Claude Code can use FirstPR")
     sc.add_argument("--dir", default=".", help="project folder (default: current folder)")

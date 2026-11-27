@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -12,6 +13,7 @@ from anthropic import beta_tool
 from anthropic.lib.tools import ToolError
 
 from .github import GitHubClient, build_query
+from .memory import Memory, describe, enabled_by_env, issue_id_from_url
 from .sandbox import Sandbox, SandboxError
 from .workspace import Workspace, WorkspaceError
 
@@ -56,7 +58,9 @@ the actual repository code, and write a starter brief for the ones that hold up.
 How to work:
 1. Search for candidate issues with `search_issues`. Try several queries (different keywords, \
 labels such as "good first issue" or "help wanted", languages) until you have a shortlist of \
-promising, recent, unassigned issues from active-looking repos.
+promising, recent, unassigned issues from active-looking repos. Results with a "memory:" line \
+were handled before: skip ones already briefed, taken or rejected unless the developer asked for \
+them by name.
 2. Before spending time on the code, call `read_issue` to read the full thread. Someone may \
 already have claimed it ("I'd like to work on this"), a maintainer may have narrowed or rejected \
 it, or an open pull request may already fix it. Drop issues whose work is taken. For umbrella \
@@ -151,8 +155,12 @@ def make_tools(
     log: Callable[[str], None],
     on_brief: Callable[[Brief], str | None] | None = None,
     sandbox: Sandbox | None = None,
+    memory: Memory | None = None,
 ):
     """Build the agent's tools. They share the GitHub client, workspace and brief list.
+
+    With `memory`, search results are annotated with issues handled before, and each submitted
+    brief is recorded (see docs/design/memory.md).
 
     `on_brief` runs after each submitted brief (e.g. to write it to disk); a string it
     returns is appended to the tool result so the model knows where the brief went.
@@ -192,7 +200,18 @@ def make_tools(
         )
         if not issues:
             return f"No issues found for query: {q}{stars_note}"
-        return f"query: {q}{stars_note}\n\n" + "\n---\n".join(i.short() for i in issues)
+        known = memory.all() if memory else {}
+        blocks, n_known = [], 0
+        for issue in issues:
+            text = issue.short()
+            entry = known.get(f"{issue.repo}#{issue.number}".lower())
+            if entry:
+                n_known += 1
+                head, _, rest = text.partition("\n")
+                text = f"{head}\nmemory: {describe(entry)}\n{rest}"
+            blocks.append(text)
+        note = f"\n{n_known} of these were handled before (see 'memory:' lines)." if n_known else ""
+        return f"query: {q}{stars_note}{note}\n\n" + "\n---\n".join(blocks)
 
     @beta_tool
     def read_issue(repo: str, number: int) -> str:
@@ -312,6 +331,10 @@ def make_tools(
         briefs.append(brief)
         log(f"✅ brief: {repo} — {title}")
         where = on_brief(brief) if on_brief else None
+        issue_id = issue_id_from_url(issue_url)
+        if memory and issue_id:
+            with contextlib.suppress(OSError, ValueError):  # memory must never fail a brief
+                memory.record(issue_id, "briefed", where)
         if where:
             # MCP server: one process serves many requests, so a running count would carry
             # over between runs and mislead. Just say where it went.
@@ -376,7 +399,10 @@ def run_agent(
     briefs: list[Brief] = []
     sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
     log("🐳 Docker sandbox: on" if sandbox else "📖 Docker sandbox: off (read-only verification)")
-    tools = make_tools(GitHubClient(), Workspace(workspace_dir), briefs, log, sandbox=sandbox)
+    memory = Memory() if enabled_by_env() else None
+    tools = make_tools(
+        GitHubClient(), Workspace(workspace_dir), briefs, log, sandbox=sandbox, memory=memory
+    )
 
     task = build_task(profile, count, language)
 

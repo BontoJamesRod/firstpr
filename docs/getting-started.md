@@ -200,6 +200,19 @@ folder whenever you like.
 | `--label` | `good first issue` | Required label |
 | `--limit` | 10 | Max results |
 
+## Memory
+
+FirstPR remembers issues it has briefed, so later searches skip them. Mark your own decisions:
+
+```bash
+firstpr memory list
+firstpr memory mark pytorch/ignite#3940 taken      # you're working on it
+firstpr memory mark someone/repo#12 rejected        # not for you
+firstpr memory forget someone/repo#12
+```
+
+Stored in `~/.firstpr/memory.json`; `FIRSTPR_MEMORY=off` turns it off.
+
 ## Measuring quality (evals)
 
 FirstPR can score itself on issues that a merged pull request already fixed: did the brief name

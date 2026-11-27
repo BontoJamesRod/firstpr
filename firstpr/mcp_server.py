@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 
 from .agent import SYSTEM_PROMPT, Brief, make_tools
 from .github import GitHubClient
+from .memory import Memory, enabled_by_env
 from .sandbox import Sandbox
 from .workspace import Workspace
 
@@ -94,6 +95,7 @@ def build_server(
     out_dir: str = "briefs",
     sandbox: Sandbox | None = None,
     eval_pin: tuple[str, str] | None = None,
+    memory: Memory | None = None,
 ) -> MCPServer:
     """`eval_pin=(repo, sha)` turns on eval mode: only that repo, at that commit, can be cloned,
     and the tools that would reveal the fix (issue search, the issue thread) are left out."""
@@ -102,7 +104,15 @@ def build_server(
         workspace = Workspace(workspace_dir, pins={eval_pin[0]: eval_pin[1]}, only_pinned=True)
     else:
         workspace = Workspace(workspace_dir)
-    tools = make_tools(GitHubClient(), workspace, [], _log, on_brief=writer, sandbox=sandbox)
+    tools = make_tools(
+        GitHubClient(),
+        workspace,
+        [],
+        _log,
+        on_brief=writer,
+        sandbox=sandbox,
+        memory=None if eval_pin else memory,  # evals must stay independent of past runs
+    )
     if eval_pin:
         tools = [t for t in tools if t.name not in EVAL_HIDDEN_TOOLS]
 
@@ -147,7 +157,8 @@ def serve(
     sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
     _log("firstpr: Docker sandbox " + ("on (run_command available)" if sandbox else "off"))
     try:
-        build_server(workspace_dir, out_dir, sandbox, eval_pin).run("stdio")
+        memory = Memory() if enabled_by_env() and not eval_pin else None
+        build_server(workspace_dir, out_dir, sandbox, eval_pin, memory).run("stdio")
     finally:
         if sandbox:
             sandbox.close_all()
