@@ -1,0 +1,74 @@
+"""Command-line entry point: `firstpr find --profile "..."`."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from .agent import briefs_to_json, run_agent
+from .github import GitHubClient, build_query
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
+
+
+def cmd_find(args: argparse.Namespace) -> int:
+    briefs, summary = run_agent(
+        profile=args.profile,
+        count=args.count,
+        language=args.language,
+        workspace_dir=args.workspace,
+        max_iterations=args.max_iterations,
+        effort=args.effort,
+    )
+    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
+    out.mkdir(parents=True, exist_ok=True)
+    for i, b in enumerate(briefs, 1):
+        (out / f"{i:02d}-{_slug(b.repo + '-' + b.title)}.md").write_text(b.to_markdown())
+    (out / "briefs.json").write_text(briefs_to_json(briefs))
+
+    print("\n" + "=" * 60)
+    print(summary or "(no summary)")
+    print(f"\n{len(briefs)} brief(s) written to {out}/")
+    return 0 if briefs else 1
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    """Plain search, no LLM. Handy for checking your GitHub access."""
+    q = build_query(args.keywords, args.language or None, args.label)
+    for issue in GitHubClient().search_issues(q, limit=args.limit):
+        print(f"{issue.repo}#{issue.number}  {issue.title}\n  {issue.url}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="firstpr", description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    f = sub.add_parser("find", help="run the agent to find and brief issues for you")
+    f.add_argument("--profile", required=True, help='e.g. "beginner, knows Python and some Flask"')
+    f.add_argument("--language", default="", help="preferred repo language, e.g. python")
+    f.add_argument("--count", type=int, default=3, help="number of briefs to produce")
+    f.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    f.add_argument("--max-iterations", type=int, default=40)
+    f.add_argument("--workspace", default="workspaces", help="where repos get cloned")
+    f.add_argument("--out", default="briefs", help="where briefs get written")
+    f.set_defaults(func=cmd_find)
+
+    s = sub.add_parser("search", help="search issues without the agent (no API key needed)")
+    s.add_argument("keywords", nargs="?", default="")
+    s.add_argument("--language", default="")
+    s.add_argument("--label", default="good first issue")
+    s.add_argument("--limit", type=int, default=10)
+    s.set_defaults(func=cmd_search)
+
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

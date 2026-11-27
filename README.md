@@ -1,0 +1,54 @@
+# FirstPR 🚀
+
+**An AI agent that finds your first open-source contribution, then reads the real code to check that the issue is worth your time.**
+
+Most "good first issue" finders just list issues. FirstPR goes further. It clones each candidate repo, reads the code the issue is about, drops issues that are vague, already fixed or too big, and writes a **starter brief** for the ones that hold up: what's broken, which files to open, how to run the project, and a hint at the approach.
+
+```
+$ firstpr find --profile "beginner, comfortable with Python, some Flask" --count 2
+
+🔎 search: docs is:issue is:open no:assignee label:"good first issue" language:python stars:>=50
+📥 clone: someorg/somerepo
+🔍 grep: someorg/somerepo /def parse_config/
+📄 read: someorg/somerepo/src/config.py
+✅ brief: someorg/somerepo — Config loader ignores env var overrides
+...
+2 brief(s) written to briefs/20261127-101500/
+```
+
+## How it works
+
+FirstPR runs an agent loop on Claude with tool use. The model decides which tool to call next, sees the result, and keeps going until it has verified enough issues.
+
+| Tool | What it does |
+|---|---|
+| `search_issues` | GitHub issue search (open, unassigned, labeled, filtered by language and stars) |
+| `clone_repo` | Shallow-clones a public repo into a local workspace |
+| `list_files` / `read_file` / `search_code` | Read-only code exploration, limited to the clone |
+| `submit_brief` | Saves a structured brief (written out as Markdown and JSON) |
+
+**Safety:** every path the agent passes in is checked so it can't leave its clone, including through `../` paths or symlinks. In v0 the agent can only read code, never run it.
+
+## Quick start
+
+```bash
+git clone <this repo> && cd firstpr
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+export ANTHROPIC_API_KEY=sk-ant-...      # required for `find`
+export GITHUB_TOKEN=ghp_...              # optional, raises the search rate limit
+firstpr search docs --language python    # no LLM, checks GitHub access
+firstpr find --profile "beginner, knows JavaScript and React" --language typescript
+pytest
+```
+
+## Roadmap
+
+- [x] **v0:** search, clone, read code, write structured briefs (CLI)
+- [ ] **v1:** a Docker sandbox so the agent can install the project, run its tests and reproduce the bug
+- [ ] **v2:** a web app with a public demo link
+- [ ] **v3:** an evaluation suite: verification rate, brief accuracy and cost per brief across 100+ issues
+- [ ] Memory: skip repos and issues you've already seen, and learn from the briefs you accept or reject
+
+## Tech
+Python · Claude API (tool runner, adaptive thinking) · GitHub REST API · git · pytest
