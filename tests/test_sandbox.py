@@ -4,6 +4,7 @@ Unit tests use a fake `docker` runner (no Docker needed). The integration test a
 runs a real container and is skipped automatically when Docker isn't running.
 """
 
+import os
 import subprocess
 
 import pytest
@@ -152,7 +153,11 @@ def test_verification_rules(tmp_path):
 
 # ---- real Docker ------------------------------------------------------------------------
 
-docker_up = pytest.mark.skipif(not Sandbox.available(), reason="Docker engine not running")
+# CI sets FIRSTPR_REQUIRE_DOCKER=1 on Linux runners, so there this test can't silently skip.
+docker_up = pytest.mark.skipif(
+    not Sandbox.available() and os.environ.get("FIRSTPR_REQUIRE_DOCKER") != "1",
+    reason="Docker engine not running",
+)
 
 
 @docker_up

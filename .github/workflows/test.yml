@@ -35,5 +35,8 @@ jobs:
         run: python -m pip install -e ".[dev]"
 
       # Tests are offline by design: no network, no API key, no secrets needed.
+      # Linux runners have Docker, so the real sandbox test must run there, not skip.
       - name: Run tests
-        run: python -m pytest -q
+        run: python -m pytest -q -rs
+        env:
+          FIRSTPR_REQUIRE_DOCKER: ${{ runner.os == 'Linux' && '1' || '0' }}
