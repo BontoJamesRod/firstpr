@@ -135,6 +135,8 @@ class Sandbox:
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--workdir", "/work", "--env", "HOME=/tmp/home",
             "--env", "PIP_DISABLE_PIP_VERSION_CHECK=1", "--env", "CI=1",
+            # root is intended here (see design doc); the warning would be noise in every result
+            "--env", "PIP_ROOT_USER_ACTION=ignore",
             image, "sleep", str(MAX_LIFETIME_S),
         ], timeout=600)  # first run may pull the image
         self._check(proc, f"starting a {image} container")
