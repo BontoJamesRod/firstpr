@@ -8,35 +8,66 @@ import httpx
 import pytest
 
 from firstpr.evals import (
-    EvalCase, build_case, is_code_file, load_dataset, normalize_path, run_case, save_dataset,
-    score_case, score_run,
+    EvalCase,
+    build_case,
+    is_code_file,
+    load_dataset,
+    normalize_path,
+    run_case,
+    save_dataset,
+    score_case,
+    score_run,
 )
 from firstpr.github import GitHubClient
 from firstpr.workspace import Workspace, WorkspaceError
 
 SHA = "a" * 40
 ISSUE_ITEM = {
-    "repository_url": "https://api.github.com/repos/acme/demo", "number": 7,
-    "html_url": "https://github.com/acme/demo/issues/7", "title": "Crash on empty input",
+    "repository_url": "https://api.github.com/repos/acme/demo",
+    "number": 7,
+    "html_url": "https://github.com/acme/demo/issues/7",
+    "title": "Crash on empty input",
     "body": "Calling parse('') raises IndexError.",
 }
 
 
-def fake_github(pr_body="Fixes #7", files=("src/demo/parse.py", "tests/test_parse.py", "CHANGELOG.md")):
+def fake_github(
+    pr_body="Fixes #7", files=("src/demo/parse.py", "tests/test_parse.py", "CHANGELOG.md")
+):
     def handler(req: httpx.Request) -> httpx.Response:
         p = req.url.path
         if p.endswith("/issues/7/timeline"):
-            return httpx.Response(200, json=[
-                {"event": "cross-referenced", "source": {"issue": {  # unmerged PR: ignored
-                    "number": 8, "repository_url": "https://api.github.com/repos/acme/demo",
-                    "body": "Fixes #7", "pull_request": {"merged_at": None}}}},
-                {"event": "cross-referenced", "source": {"issue": {
-                    "number": 9, "repository_url": "https://api.github.com/repos/acme/demo",
-                    "body": pr_body, "pull_request": {"merged_at": "2026-01-01T00:00:00Z"}}}},
-            ])
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "event": "cross-referenced",
+                        "source": {
+                            "issue": {  # unmerged PR: ignored
+                                "number": 8,
+                                "repository_url": "https://api.github.com/repos/acme/demo",
+                                "body": "Fixes #7",
+                                "pull_request": {"merged_at": None},
+                            }
+                        },
+                    },
+                    {
+                        "event": "cross-referenced",
+                        "source": {
+                            "issue": {
+                                "number": 9,
+                                "repository_url": "https://api.github.com/repos/acme/demo",
+                                "body": pr_body,
+                                "pull_request": {"merged_at": "2026-01-01T00:00:00Z"},
+                            }
+                        },
+                    },
+                ],
+            )
         if p.endswith("/pulls/9"):
-            return httpx.Response(200, json={"html_url": "https://github.com/acme/demo/pull/9",
-                                             "base": {"sha": SHA}})
+            return httpx.Response(
+                200, json={"html_url": "https://github.com/acme/demo/pull/9", "base": {"sha": SHA}}
+            )
         if p.endswith("/pulls/9/files"):
             return httpx.Response(200, json=[{"filename": f, "status": "modified"} for f in files])
         return httpx.Response(404, json={})
@@ -45,19 +76,38 @@ def fake_github(pr_body="Fixes #7", files=("src/demo/parse.py", "tests/test_pars
 
 
 def make_case(gold=("src/demo/parse.py",)):
-    return EvalCase(id="acme/demo#7", repo="acme/demo", issue_number=7,
-                    issue_url="u", title="Crash", body="b", pr_number=9, pr_url="p",
-                    base_sha=SHA, gold_files=list(gold))
+    return EvalCase(
+        id="acme/demo#7",
+        repo="acme/demo",
+        issue_number=7,
+        issue_url="u",
+        title="Crash",
+        body="b",
+        pr_number=9,
+        pr_url="p",
+        base_sha=SHA,
+        gold_files=list(gold),
+    )
 
 
 # ---- dataset -----------------------------------------------------------------------------
 
+
 def test_is_code_file():
     for path in ("src/a.py", "lib/x/y.js", "pkg/core.go"):
         assert is_code_file(path)
-    for path in ("tests/test_a.py", "backend/leads/tests.py", "pkg/conftest.py",
-                 "src/a_test.go", "web/a.spec.ts", "docs/x.py",
-                 "README.md", "CHANGELOG.rst", "changes/123.bugfix", ".github/workflows/ci.yml"):
+    for path in (
+        "tests/test_a.py",
+        "backend/leads/tests.py",
+        "pkg/conftest.py",
+        "src/a_test.go",
+        "web/a.spec.ts",
+        "docs/x.py",
+        "README.md",
+        "CHANGELOG.rst",
+        "changes/123.bugfix",
+        ".github/workflows/ci.yml",
+    ):
         assert not is_code_file(path), path
 
 
@@ -69,7 +119,10 @@ def test_build_case_uses_merged_closing_pr_and_drops_tests_docs():
 
 
 def test_build_case_skips_docs_only_and_huge_fixes():
-    assert build_case(fake_github(files=("README.md",)), ISSUE_ITEM)[1] == "fix changed only tests/docs"
+    assert (
+        build_case(fake_github(files=("README.md",)), ISSUE_ITEM)[1]
+        == "fix changed only tests/docs"
+    )
     big = tuple(f"src/m{i}.py" for i in range(6))
     assert "> 5" in build_case(fake_github(files=big), ISSUE_ITEM)[1]
 
@@ -81,6 +134,7 @@ def test_dataset_round_trip(tmp_path):
 
 
 # ---- scoring -----------------------------------------------------------------------------
+
 
 def test_normalize_path():
     assert normalize_path("`./src/Demo/parse.py:12`") == "src/demo/parse.py"
@@ -121,7 +175,9 @@ def test_score_run_end_to_end(tmp_path):
     for case, files in ((c1, ["src/demo/parse.py"]), (c2, ["src/other.py"])):
         d = run / case.id.replace("/", "_").replace("#", "_")
         (d / "briefs" / "20260101").mkdir(parents=True)
-        (d / "briefs" / "20260101" / "briefs.json").write_text(json.dumps([{"relevant_files": files}]))
+        (d / "briefs" / "20260101" / "briefs.json").write_text(
+            json.dumps([{"relevant_files": files}])
+        )
         (d / "meta.json").write_text(json.dumps({"duration_s": 60, "cost_usd": 0.5}))
     result = score_run(run)
     s = result["summary"]
@@ -138,10 +194,14 @@ def test_crashed_runs_are_reported_not_scored(tmp_path):
     save_dataset([ok, crashed], run / "cases.jsonl")
     d = run / "acme_demo_7"
     (d / "briefs" / "x").mkdir(parents=True)
-    (d / "briefs" / "x" / "briefs.json").write_text(json.dumps([{"relevant_files": ["src/demo/parse.py"]}]))
+    (d / "briefs" / "x" / "briefs.json").write_text(
+        json.dumps([{"relevant_files": ["src/demo/parse.py"]}])
+    )
     (d / "meta.json").write_text(json.dumps({"duration_s": 60}))
     (run / "acme_demo_8").mkdir()
-    (run / "acme_demo_8" / "meta.json").write_text(json.dumps({"is_error": True, "duration_s": 0.6}))
+    (run / "acme_demo_8" / "meta.json").write_text(
+        json.dumps({"is_error": True, "duration_s": 0.6})
+    )
     s = score_run(run)["summary"]
     assert s["cases"] == 1 and s["errored"] == 1 and s["file_hit_rate"] == 1.0
 
@@ -161,6 +221,7 @@ def test_run_case_uses_absolute_paths(tmp_path, monkeypatch):
     run_case(make_case(), __import__("pathlib").Path("evals/runs/r1"), runner=fake_claude)
     cfg = seen["cmd"][seen["cmd"].index("--mcp-config") + 1]
     assert __import__("os").path.isabs(cfg) and __import__("pathlib").Path(cfg).exists()
+
 
 def test_placeholder_api_key_never_reaches_claude(monkeypatch):
     # Regression: `ANTHROPIC_API_KEY=sk-ant-...` from .env made the child claude fail with 401
@@ -192,8 +253,14 @@ def test_run_case_command_is_locked_down(tmp_path, monkeypatch):
 
     def fake_claude(cmd, **kw):
         seen["cmd"], seen["env"] = cmd, kw["env"]
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(
-            {"result": "done", "total_cost_usd": 0.42, "num_turns": 9, "is_error": False}), "")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            json.dumps(
+                {"result": "done", "total_cost_usd": 0.42, "num_turns": 9, "is_error": False}
+            ),
+            "",
+        )
 
     meta = run_case(make_case(), tmp_path, runner=fake_claude)
     cmd = seen["cmd"]
@@ -208,6 +275,7 @@ def test_run_case_command_is_locked_down(tmp_path, monkeypatch):
 
 
 # ---- eval mode: no leaks -----------------------------------------------------------------
+
 
 def test_eval_server_hides_issue_tools(tmp_path):
     from firstpr.mcp_server import build_server

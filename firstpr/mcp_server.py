@@ -13,18 +13,18 @@ import functools
 import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
 from anthropic.lib.tools import ToolError as AnthropicToolError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 
 from .agent import SYSTEM_PROMPT, Brief, make_tools
-from .sandbox import Sandbox
 from .github import GitHubClient
+from .sandbox import Sandbox
 from .workspace import Workspace
 
 SERVER_INSTRUCTIONS = (
@@ -114,7 +114,9 @@ def build_server(
         # and docstring, exactly as the Anthropic SDK does. One definition, two backends.
         server.add_tool(_mcp_errors(tool.func), name=tool.name)
 
-    @server.prompt(name="find_issues", description="Find and verify good first issues for a developer")
+    @server.prompt(
+        name="find_issues", description="Find and verify good first issues for a developer"
+    )
     def find_issues(request: str) -> str:
         """Start a FirstPR run.
 

@@ -15,12 +15,13 @@ Everything goes through the `docker` command line, so tests can swap in a fake r
 from __future__ import annotations
 
 import atexit
+import contextlib
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 LABEL = "firstpr.sandbox=1"
 MAX_LIFETIME_S = 30 * 60
@@ -92,7 +93,9 @@ class Sandbox:
         try:
             proc = subprocess.run(
                 [docker, "info", "--format", "{{.OSType}}"],
-                capture_output=True, text=True, timeout=15,
+                capture_output=True,
+                text=True,
+                timeout=15,
             )
             return proc.returncode == 0 and proc.stdout.strip() == "linux"
         except (OSError, subprocess.TimeoutExpired):
@@ -102,8 +105,12 @@ class Sandbox:
     def _docker_cmd(self, args: list[str], timeout: float = 120) -> subprocess.CompletedProcess:
         try:
             return self._run(
-                [self._docker, *args], capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=timeout,
+                [self._docker, *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as e:
             raise SandboxError(f"docker {args[0]} timed out after {timeout}s") from e
@@ -129,26 +136,58 @@ class Sandbox:
         name = _container_name(repo)
         self._docker_cmd(["rm", "-f", name], timeout=60)  # leftover from a crashed run
 
-        proc = self._docker_cmd([
-            "run", "-d", "--rm", "--name", name, "--label", LABEL,
-            "--cpus", "2", "--memory", "2g", "--pids-limit", str(PIDS_LIMIT),
-            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--workdir", "/work", "--env", "HOME=/tmp/home",
-            "--env", "PIP_DISABLE_PIP_VERSION_CHECK=1", "--env", "CI=1",
-            # root is intended here (see design doc); the warning would be noise in every result
-            "--env", "PIP_ROOT_USER_ACTION=ignore",
-            image, "sleep", str(MAX_LIFETIME_S),
-        ], timeout=600)  # first run may pull the image
+        proc = self._docker_cmd(
+            [
+                "run",
+                "-d",
+                "--rm",
+                "--name",
+                name,
+                "--label",
+                LABEL,
+                "--cpus",
+                "2",
+                "--memory",
+                "2g",
+                "--pids-limit",
+                str(PIDS_LIMIT),
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
+                "--workdir",
+                "/work",
+                "--env",
+                "HOME=/tmp/home",
+                "--env",
+                "PIP_DISABLE_PIP_VERSION_CHECK=1",
+                "--env",
+                "CI=1",
+                # root is intended here (see design doc); the warning would be noise in every result
+                "--env",
+                "PIP_ROOT_USER_ACTION=ignore",
+                image,
+                "sleep",
+                str(MAX_LIFETIME_S),
+            ],
+            timeout=600,
+        )  # first run may pull the image
         self._check(proc, f"starting a {image} container")
         self._containers[repo] = name
         try:
             # Off the network straight away; only network=True commands reconnect briefly.
-            self._check(self._docker_cmd(["network", "disconnect", "bridge", name]),
-                        "disconnecting the network")
-            self._check(self._docker_cmd(["exec", name, "mkdir", "-p", "/work", "/tmp/home"]),
-                        "preparing /work")
-            self._check(self._docker_cmd(["cp", f"{repo_dir}{Path('/')}.", f"{name}:/work"],
-                                         timeout=300), "copying the repo in")
+            self._check(
+                self._docker_cmd(["network", "disconnect", "bridge", name]),
+                "disconnecting the network",
+            )
+            self._check(
+                self._docker_cmd(["exec", name, "mkdir", "-p", "/work", "/tmp/home"]),
+                "preparing /work",
+            )
+            self._check(
+                self._docker_cmd(["cp", f"{repo_dir}{Path('/')}.", f"{name}:/work"], timeout=300),
+                "copying the repo in",
+            )
         except SandboxError:
             self.stop(repo)
             raise
@@ -157,22 +196,35 @@ class Sandbox:
             "Network is OFF; pass network=true only for dependency installs."
         )
 
-    def run(self, repo: str, command: str, timeout_s: int = DEFAULT_TIMEOUT_S,
-            network: bool = False) -> CommandResult:
+    def run(
+        self, repo: str, command: str, timeout_s: int = DEFAULT_TIMEOUT_S, network: bool = False
+    ) -> CommandResult:
         name = self._containers.get(repo)
         if name is None:
             raise SandboxError(f"no sandbox for {repo}; it starts automatically on first use")
         timeout_s = max(5, min(int(timeout_s), MAX_TIMEOUT_S))
         if network:
-            self._check(self._docker_cmd(["network", "connect", "bridge", name]),
-                        "connecting the network")
+            self._check(
+                self._docker_cmd(["network", "connect", "bridge", name]), "connecting the network"
+            )
         start = time.monotonic()
         try:
             # `timeout` inside the container kills the command itself; killing the docker CLI
             # alone would leave it running in the container.
             proc = self._docker_cmd(
-                ["exec", "--workdir", "/work", name,
-                 "timeout", "-s", "KILL", str(timeout_s), "sh", "-c", command],
+                [
+                    "exec",
+                    "--workdir",
+                    "/work",
+                    name,
+                    "timeout",
+                    "-s",
+                    "KILL",
+                    str(timeout_s),
+                    "sh",
+                    "-c",
+                    command,
+                ],
                 timeout=timeout_s + 30,
             )
         finally:
@@ -181,16 +233,20 @@ class Sandbox:
         duration = time.monotonic() - start
         timed_out = proc.returncode in (124, 137) and duration >= timeout_s - 1
         output = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
-        return CommandResult(command, proc.returncode, duration, tail(output.strip()),
-                             timed_out=timed_out, network=network)
+        return CommandResult(
+            command,
+            proc.returncode,
+            duration,
+            tail(output.strip()),
+            timed_out=timed_out,
+            network=network,
+        )
 
     def stop(self, repo: str) -> None:
         name = self._containers.pop(repo, None)
         if name:
-            try:
+            with contextlib.suppress(SandboxError):
                 self._docker_cmd(["rm", "-f", name], timeout=60)
-            except SandboxError:
-                pass
 
     def close_all(self) -> None:
         for repo in list(self._containers):
@@ -199,8 +255,12 @@ class Sandbox:
 
 def cleanup_all(docker: str = "docker") -> int:
     """Remove every FirstPR sandbox container on this machine (e.g. after a crash)."""
-    proc = subprocess.run([docker, "ps", "-aq", "--filter", f"label={LABEL}"],
-                          capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(
+        [docker, "ps", "-aq", "--filter", f"label={LABEL}"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     ids = proc.stdout.split()
     if ids:
         subprocess.run([docker, "rm", "-f", *ids], capture_output=True, timeout=120)

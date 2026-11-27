@@ -24,7 +24,7 @@ class FakeDocker:
     def __call__(self, cmd, **kwargs):
         args = cmd[1:]
         self.calls.append(args)
-        rc, out, err = (self.exec_result if args[0] == "exec" and "timeout" in args else (0, "", ""))
+        rc, out, err = self.exec_result if args[0] == "exec" and "timeout" in args else (0, "", "")
         return subprocess.CompletedProcess(cmd, rc, out, err)
 
     def find(self, first: str) -> list[list[str]]:
@@ -118,13 +118,19 @@ def _ws_with_clone(tmp_path):
 def test_run_command_tool_only_with_sandbox(tmp_path):
     ws = _ws_with_clone(tmp_path)
     without = {t.name for t in make_tools(None, ws, [], lambda _: None)}
-    with_sb = {t.name for t in make_tools(None, ws, [], lambda _: None, sandbox=Sandbox(runner=FakeDocker()))}
+    with_sb = {
+        t.name
+        for t in make_tools(None, ws, [], lambda _: None, sandbox=Sandbox(runner=FakeDocker()))
+    }
     assert "run_command" not in without and with_sb - without == {"run_command"}
 
 
 def test_run_command_tool_starts_sandbox_and_needs_clone(tmp_path):
     ws = _ws_with_clone(tmp_path)
-    tools = {t.name: t for t in make_tools(None, ws, [], lambda _: None, sandbox=Sandbox(runner=FakeDocker()))}
+    tools = {
+        t.name: t
+        for t in make_tools(None, ws, [], lambda _: None, sandbox=Sandbox(runner=FakeDocker()))
+    }
     out = tools["run_command"].call({"repo": "acme/demo", "command": "echo hi"})
     assert "Started a python sandbox" in out and "[exit 0" in out
     with pytest.raises(ToolError, match="not cloned"):
@@ -133,20 +139,34 @@ def test_run_command_tool_starts_sandbox_and_needs_clone(tmp_path):
 
 def test_verification_rules(tmp_path):
     ws = _ws_with_clone(tmp_path)
-    base = {"repo": "acme/demo", "issue_url": "u", "title": "t", "difficulty": 2, "fit_reason": "f",
-            "summary": "s", "relevant_files": [], "setup_steps": [], "suggested_approach": [],
-            "open_questions": []}
+    base = {
+        "repo": "acme/demo",
+        "issue_url": "u",
+        "title": "t",
+        "difficulty": 2,
+        "fit_reason": "f",
+        "summary": "s",
+        "relevant_files": [],
+        "setup_steps": [],
+        "suggested_approach": [],
+        "open_questions": [],
+    }
     no_sb = {t.name: t for t in make_tools(None, ws, [], lambda _: None)}
     with pytest.raises(ToolError, match="must be read_only"):
         no_sb["submit_brief"].call({**base, "verification": "reproduced", "evidence": "x"})
 
     briefs = []
-    sb = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None, sandbox=Sandbox(runner=FakeDocker()))}
+    sb = {
+        t.name: t
+        for t in make_tools(None, ws, briefs, lambda _: None, sandbox=Sandbox(runner=FakeDocker()))
+    }
     with pytest.raises(ToolError, match="needs evidence"):
         sb["submit_brief"].call({**base, "verification": "reproduced"})
     with pytest.raises(ToolError, match="must be one of"):
         sb["submit_brief"].call({**base, "verification": "trust me"})
-    sb["submit_brief"].call({**base, "verification": "reproduced", "evidence": "$ pytest\n1 failed"})
+    sb["submit_brief"].call(
+        {**base, "verification": "reproduced", "evidence": "$ pytest\n1 failed"}
+    )
     md = briefs[0].to_markdown()
     assert "✅ bug reproduced in a sandbox" in md and "## Evidence" in md and "1 failed" in md
 
@@ -171,7 +191,10 @@ def test_real_container_is_isolated(tmp_path):
         sb.start("acme/demo", repo)
         assert "hello from the sandbox" in sb.run("acme/demo", "python hello.py").output
         # No network by default...
-        offline = sb.run("acme/demo", "python -c \"import socket; socket.create_connection(('pypi.org', 443), 5)\"")
+        offline = sb.run(
+            "acme/demo",
+            "python -c \"import socket; socket.create_connection(('pypi.org', 443), 5)\"",
+        )
         assert offline.exit_code != 0
         # ...and commands are killed at their timeout.
         slow = sb.run("acme/demo", "sleep 30", timeout_s=5)

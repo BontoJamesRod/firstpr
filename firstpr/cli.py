@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -86,13 +87,22 @@ def cmd_eval_build(args: argparse.Namespace) -> int:
 
     gh = GitHubClient()
     if not gh.authenticated:
-        print("note: no GitHub token found (GITHUB_TOKEN or `gh auth login`); GitHub allows only "
-              "60 requests/hour without one, about 15-20 cases. The build stops cleanly at the "
-              "limit, and --append adds more later.", file=sys.stderr)
+        print(
+            "note: no GitHub token found (GITHUB_TOKEN or `gh auth login`); GitHub allows only "
+            "60 requests/hour without one, about 15-20 cases. The build stops cleanly at the "
+            "limit, and --append adds more later.",
+            file=sys.stderr,
+        )
     path = Path(args.out)
     existing = {c.id for c in load_dataset(path)} if args.append and path.exists() else set()
-    cases = build_dataset(gh, language=args.language, limit=args.limit, label=args.label,
-                          exclude_ids=existing, min_stars=args.min_stars)
+    cases = build_dataset(
+        gh,
+        language=args.language,
+        limit=args.limit,
+        label=args.label,
+        exclude_ids=existing,
+        min_stars=args.min_stars,
+    )
     save_dataset(cases, path, append=args.append)
     print(f"{len(cases)} new case(s) written to {path} ({len(existing) + len(cases)} total)")
     return 0 if cases else 1
@@ -105,8 +115,11 @@ def cmd_eval_run(args: argparse.Namespace) -> int:
     if args.case:
         cases = [c for c in cases if c.id in args.case]
     cases = cases[: args.limit] if args.limit else cases
-    run_dir = Path(args.resume) if args.resume else (
-        Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S"))
+    run_dir = (
+        Path(args.resume)
+        if args.resume
+        else (Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S"))
+    )
     print(f"Running {len(cases)} case(s) through Claude Code -> {run_dir}")
     run_eval(cases, run_dir, sandbox=args.sandbox, model=args.model)
     result = score_run(run_dir)
@@ -133,9 +146,12 @@ def mcp_config(project_dir: Path) -> dict:
                 "type": "stdio",
                 "command": sys.executable,
                 "args": [
-                    "-m", "firstpr", "mcp",
+                    "-m",
+                    "firstpr",
+                    "mcp",
                     # clones go to the short default (~/.firstpr/workspaces); briefs stay here
-                    "--out", str(project_dir / "briefs"),
+                    "--out",
+                    str(project_dir / "briefs"),
                 ],
             }
         }
@@ -146,7 +162,9 @@ def cmd_setup_claude(args: argparse.Namespace) -> int:
     path = Path(args.dir).resolve() / ".mcp.json"
     path.write_text(json.dumps(mcp_config(path.parent), indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {path}")
-    print("Claude Code in this folder can now use the FirstPR tools (check with `claude mcp list`).")
+    print(
+        "Claude Code in this folder can now use the FirstPR tools (check with `claude mcp list`)."
+    )
     return 0
 
 
@@ -175,9 +193,13 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--count", type=int, default=3, help="number of briefs to produce")
     f.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
     f.add_argument("--max-iterations", type=int, default=40)
-    f.add_argument("--workspace", default=None, help="where repos get cloned (default ~/.firstpr/workspaces)")
+    f.add_argument(
+        "--workspace", default=None, help="where repos get cloned (default ~/.firstpr/workspaces)"
+    )
     f.add_argument("--out", default="briefs", help="where briefs get written")
-    f.add_argument("--no-sandbox", action="store_true", help="never run project code, even if Docker is up")
+    f.add_argument(
+        "--no-sandbox", action="store_true", help="never run project code, even if Docker is up"
+    )
     f.set_defaults(func=cmd_find)
 
     s = sub.add_parser("search", help="search issues without the agent (no API key needed)")
@@ -191,8 +213,12 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--workspace", default=None, help="default ~/.firstpr/workspaces")
     m.add_argument("--out", default="briefs")
     m.add_argument("--no-sandbox", action="store_true", help="don't offer run_command")
-    m.add_argument("--eval-pin", default=None, metavar="OWNER/NAME@SHA",
-                   help="eval mode: only this repo at this commit; no issue search or threads")
+    m.add_argument(
+        "--eval-pin",
+        default=None,
+        metavar="OWNER/NAME@SHA",
+        help="eval mode: only this repo at this commit; no issue search or threads",
+    )
     m.set_defaults(func=cmd_mcp)
 
     ev = sub.add_parser("eval", help="measure FirstPR on issues with a known fix")
@@ -231,10 +257,8 @@ def main(argv: list[str] | None = None) -> int:
     if sys.platform == "win32":
         # Windows terminals default to a legacy encoding that can't print the emoji log lines.
         for stream in (sys.stdout, sys.stderr):
-            try:
+            with contextlib.suppress(AttributeError, ValueError):
                 stream.reconfigure(encoding="utf-8")
-            except (AttributeError, ValueError):
-                pass
     return args.func(args)
 
 

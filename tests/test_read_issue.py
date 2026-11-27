@@ -8,23 +8,50 @@ from firstpr.agent import make_tools
 from firstpr.github import GitHubClient
 
 ISSUE = {
-    "number": 3940, "title": "fp16 overflow in metrics", "state": "open", "comments": 2,
-    "assignees": [], "labels": [{"name": "good first issue"}], "body": "Several metrics overflow.",
+    "number": 3940,
+    "title": "fp16 overflow in metrics",
+    "state": "open",
+    "comments": 2,
+    "assignees": [],
+    "labels": [{"name": "good first issue"}],
+    "body": "Several metrics overflow.",
 }
 COMMENTS = [
-    {"user": {"login": "alice"}, "created_at": "2026-11-21T10:00:00Z",
-     "body": "I'd like to take kl_divergence.py"},
-    {"user": {"login": "bob"}, "created_at": "2026-11-22T10:00:00Z",
-     "body": "I'd like to work on entropy.py"},
+    {
+        "user": {"login": "alice"},
+        "created_at": "2026-11-21T10:00:00Z",
+        "body": "I'd like to take kl_divergence.py",
+    },
+    {
+        "user": {"login": "bob"},
+        "created_at": "2026-11-22T10:00:00Z",
+        "body": "I'd like to work on entropy.py",
+    },
 ]
 TIMELINE = [
     {"event": "labeled"},
-    {"event": "cross-referenced", "source": {"issue": {
-        "html_url": "https://github.com/acme/demo/pull/3882", "title": "Upcast Perplexity",
-        "user": {"login": "carol"}, "state": "closed",
-        "pull_request": {"merged_at": "2026-11-19T00:00:00Z"}}}},
-    {"event": "cross-referenced", "source": {"issue": {  # a plain issue mention, not a PR
-        "html_url": "https://github.com/acme/demo/issues/1", "title": "x", "state": "open"}}},
+    {
+        "event": "cross-referenced",
+        "source": {
+            "issue": {
+                "html_url": "https://github.com/acme/demo/pull/3882",
+                "title": "Upcast Perplexity",
+                "user": {"login": "carol"},
+                "state": "closed",
+                "pull_request": {"merged_at": "2026-11-19T00:00:00Z"},
+            }
+        },
+    },
+    {
+        "event": "cross-referenced",
+        "source": {
+            "issue": {  # a plain issue mention, not a PR
+                "html_url": "https://github.com/acme/demo/issues/1",
+                "title": "x",
+                "state": "open",
+            }
+        },
+    },
 ]
 
 

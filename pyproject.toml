@@ -7,7 +7,7 @@ requires-python = ">=3.10"
 dependencies = ["anthropic>=2.14", "httpx>=0.27", "python-dotenv>=1.0", "mcp>=2.3,<3"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.17,<0.18"]
 
 [project.scripts]
 firstpr = "firstpr.cli:main"
@@ -26,3 +26,7 @@ target-version = "py310"
 [tool.ruff.lint]
 # pyflakes, pycodestyle, import order, bugbear, pyupgrade, simplify
 select = ["F", "E", "W", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# long literal test data and fixture dicts read better unwrapped
+"tests/*" = ["E501"]

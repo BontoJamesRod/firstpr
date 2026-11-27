@@ -34,7 +34,7 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 ## CI: GitHub Actions
 - [x] `.github/workflows/test.yml` runs `pytest` on Ubuntu and Windows, Python 3.10 and 3.13
 - [x] Badge in the README
-- [ ] `ruff` linting
+- [x] `ruff` lint + format check (CI job)
 
 ## Quality-of-life
 - [x] Load `.env` automatically (`python-dotenv`)

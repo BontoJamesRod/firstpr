@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Code formatted with ruff; CI now runs `ruff check` and `ruff format --check`
 - **v3: evaluation suite.** `firstpr eval build` collects closed issues and the merged PRs
   that fixed them; `firstpr eval run` has the agent brief each one on the pre-fix commit through
   Claude Code (no API key), with the issue thread and search hidden; `firstpr eval score`

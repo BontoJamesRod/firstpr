@@ -94,7 +94,8 @@ class GitHubClient:
             raise httpx.HTTPStatusError(
                 "GitHub rejected GITHUB_TOKEN (401). Fix or remove it in .env; "
                 "public data works without a token.",
-                request=resp.request, response=resp,
+                request=resp.request,
+                response=resp,
             )
         if resp.status_code in (403, 429) and resp.headers.get("x-ratelimit-remaining") == "0":
             reset = resp.headers.get("x-ratelimit-reset", "")
@@ -105,7 +106,8 @@ class GitHubClient:
             raise httpx.HTTPStatusError(
                 f"GitHub rate limit reached ({limit} requests per window); it resets at {when}. "
                 "Without a token the limit is 60/hour; set GITHUB_TOKEN in .env for 5,000/hour.",
-                request=resp.request, response=resp,
+                request=resp.request,
+                response=resp,
             )
         resp.raise_for_status()
 
@@ -189,7 +191,8 @@ class GitHubClient:
         if "pull_request" in data:
             raise httpx.HTTPStatusError(
                 f"{repo}#{number} is a pull request, not an issue",
-                request=resp.request, response=resp,
+                request=resp.request,
+                response=resp,
             )
         issue = data
         comments = []

@@ -16,10 +16,10 @@ import statistics
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
 import httpx
 
@@ -32,9 +32,21 @@ from .github import GitHubClient
 MAX_GOLD_FILES = 5
 CLOSING_RE = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:[\w.-]+/[\w.-]+)?#{n}\b"
 NON_CODE_PATTERNS = [
-    r"(^|/)tests?/", r"(^|/)testing/", r"(^|/)__tests__/", r"(^|/)spec/",
-    r"(^|/)test_[^/]*$", r"(^|/)tests?\.[a-z]+$", r"(^|/)conftest\.py$", r"_test\.[a-z]+$", r"\.test\.[a-z]+$", r"\.spec\.[a-z]+$",
-    r"(^|/)docs?/", r"\.(md|rst|txt)$", r"(^|/)changelog", r"(^|/)changes/", r"(^|/)news/",
+    r"(^|/)tests?/",
+    r"(^|/)testing/",
+    r"(^|/)__tests__/",
+    r"(^|/)spec/",
+    r"(^|/)test_[^/]*$",
+    r"(^|/)tests?\.[a-z]+$",
+    r"(^|/)conftest\.py$",
+    r"_test\.[a-z]+$",
+    r"\.test\.[a-z]+$",
+    r"\.spec\.[a-z]+$",
+    r"(^|/)docs?/",
+    r"\.(md|rst|txt)$",
+    r"(^|/)changelog",
+    r"(^|/)changes/",
+    r"(^|/)news/",
     r"(^|/)\.github/",
 ]
 
@@ -120,14 +132,16 @@ def build_dataset(
     exclude_ids: set[str] | None = None,
     min_stars: int = 50,
 ) -> list[EvalCase]:
-    q = (f'is:issue is:closed reason:completed linked:pr label:"{label}"'
-         + (f" language:{language}" if language else ""))
+    q = f'is:issue is:closed reason:completed linked:pr label:"{label}"' + (
+        f" language:{language}" if language else ""
+    )
     cases: list[EvalCase] = []
     seen_repos: dict[str, int] = {}
     page = 1
     while len(cases) < limit and page <= 5:
-        items = gh.get_json("/search/issues", {"q": q, "per_page": 50, "page": page,
-                                               "sort": "updated"}).get("items", [])
+        items = gh.get_json(
+            "/search/issues", {"q": q, "per_page": 50, "page": page, "sort": "updated"}
+        ).get("items", [])
         if not items:
             break
         if min_stars:
@@ -207,7 +221,8 @@ def _clean_env() -> dict[str, str]:
     """Environment for a child `claude`: drop CLAUDE* so it doesn't attach to a parent session,
     and placeholder keys (`sk-ant-...`) so it uses the subscription login instead of a fake key."""
     return {
-        k: v for k, v in os.environ.items()
+        k: v
+        for k, v in os.environ.items()
         if not k.upper().startswith("CLAUDE")
         and not (k.upper().startswith("ANTHROPIC_") and v.strip().endswith("..."))
     }
@@ -235,21 +250,41 @@ def run_case(
             "firstpr": {
                 "type": "stdio",
                 "command": sys.executable,
-                "args": ["-m", "firstpr", "mcp", "--eval-pin", f"{case.repo}@{case.base_sha}",
-                         "--workspace", str(Path.home() / ".firstpr" / "eval" / case.base_sha[:12]),
-                         "--out", str(cdir / "briefs")] + ([] if sandbox else ["--no-sandbox"]),
+                "args": [
+                    "-m",
+                    "firstpr",
+                    "mcp",
+                    "--eval-pin",
+                    f"{case.repo}@{case.base_sha}",
+                    "--workspace",
+                    str(Path.home() / ".firstpr" / "eval" / case.base_sha[:12]),
+                    "--out",
+                    str(cdir / "briefs"),
+                ]
+                + ([] if sandbox else ["--no-sandbox"]),
             }
         }
     }
     (cdir / "mcp.json").write_text(json.dumps(mcp_cfg, indent=2), encoding="utf-8")
-    prompt = EVAL_TASK.format(repo=case.repo, number=case.issue_number, title=case.title,
-                              body=case.body.strip()[:6000] or "(no description)")
+    prompt = EVAL_TASK.format(
+        repo=case.repo,
+        number=case.issue_number,
+        title=case.title,
+        body=case.body.strip()[:6000] or "(no description)",
+    )
     cmd = [
-        _claude_exe(), "-p", prompt,
-        "--output-format", "json",
-        "--mcp-config", str(cdir / "mcp.json"), "--strict-mcp-config",
-        "--tools", "",  # no built-in tools: no web, no shell, only FirstPR's
-        "--allowedTools", "mcp__firstpr",
+        _claude_exe(),
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--mcp-config",
+        str(cdir / "mcp.json"),
+        "--strict-mcp-config",
+        "--tools",
+        "",  # no built-in tools: no web, no shell, only FirstPR's
+        "--allowedTools",
+        "mcp__firstpr",
         "--no-session-persistence",
     ] + (["--model", model] if model else [])
     start = time.monotonic()
@@ -260,8 +295,16 @@ def run_case(
     work = Path.home() / ".firstpr" / "eval-cwd"
     work.mkdir(parents=True, exist_ok=True)
     try:
-        proc = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                      timeout=timeout_s, env=_clean_env(), cwd=str(work))
+        proc = runner(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            env=_clean_env(),
+            cwd=str(work),
+        )
         (cdir / "claude.json").write_text(proc.stdout or "", encoding="utf-8")
         if proc.stderr:
             (cdir / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
@@ -310,6 +353,7 @@ def run_eval(
 # Scoring
 # ---------------------------------------------------------------------------------------
 
+
 def normalize_path(p: str) -> str:
     """`./src/a.py:12` or `src\\a.py (lines 3-9)` -> `src/a.py` (case-insensitive compare)."""
     p = p.strip().strip("`'\"").replace("\\", "/")
@@ -330,7 +374,17 @@ def gold_named_in_issue(case: EvalCase) -> bool:
         path = f.lower()
         name = path.rsplit("/", 1)[-1]
         stem = name.rsplit(".", 1)[0]
-        generic = stem in {"__init__", "index", "main", "utils", "util", "app", "lib", "mod", "types"}
+        generic = stem in {
+            "__init__",
+            "index",
+            "main",
+            "utils",
+            "util",
+            "app",
+            "lib",
+            "mod",
+            "types",
+        }
         if path in text or (not generic and re.search(rf"(?<![\w.-]){re.escape(name)}\b", text)):
             return True
     return False
@@ -340,9 +394,16 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
     gold = {normalize_path(f) for f in case.gold_files}
     named = gold_named_in_issue(case)
     if brief is None:
-        return {"case": case.id, "completed": False, "hit": False, "recall": 0.0,
-                "precision": 0.0, "predicted": [], "gold": sorted(gold),
-                "gold_in_issue": named}
+        return {
+            "case": case.id,
+            "completed": False,
+            "hit": False,
+            "recall": 0.0,
+            "precision": 0.0,
+            "predicted": [],
+            "gold": sorted(gold),
+            "gold_in_issue": named,
+        }
     predicted = [normalize_path(f) for f in brief.get("relevant_files", [])]
     predicted = list(dict.fromkeys(p for p in predicted if p))
     pred_set = set(predicted)
@@ -386,8 +447,12 @@ def score_run(run_dir: Path) -> dict:
             data = json.loads(briefs_files[-1].read_text(encoding="utf-8"))
             brief = data[0] if data else None
         row = score_case(case, brief)
-        row.update(duration_s=meta.get("duration_s"), cost_usd=meta.get("cost_usd"),
-                   num_turns=meta.get("num_turns"), error=meta.get("is_error", False))
+        row.update(
+            duration_s=meta.get("duration_s"),
+            cost_usd=meta.get("cost_usd"),
+            num_turns=meta.get("num_turns"),
+            error=meta.get("is_error", False),
+        )
         rows.append(row)
 
     # A run that crashed before the agent could work (bad config, auth, timeout with no brief)

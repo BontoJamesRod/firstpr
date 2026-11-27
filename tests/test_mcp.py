@@ -10,12 +10,27 @@ from mcp.server.mcpserver.exceptions import ToolError
 from firstpr.cli import mcp_config
 from firstpr.mcp_server import build_server
 
-EXPECTED_TOOLS = {"search_issues", "read_issue", "clone_repo", "list_files", "read_file", "search_code", "submit_brief"}
+EXPECTED_TOOLS = {
+    "search_issues",
+    "read_issue",
+    "clone_repo",
+    "list_files",
+    "read_file",
+    "search_code",
+    "submit_brief",
+}
 
 BRIEF = {
-    "repo": "acme/demo", "issue_url": "https://github.com/acme/demo/issues/1", "title": "Fix greet",
-    "difficulty": 2, "fit_reason": "f", "summary": "s", "relevant_files": ["src/app.py"],
-    "setup_steps": ["pip install -e ."], "suggested_approach": ["edit greet"], "open_questions": [],
+    "repo": "acme/demo",
+    "issue_url": "https://github.com/acme/demo/issues/1",
+    "title": "Fix greet",
+    "difficulty": 2,
+    "fit_reason": "f",
+    "summary": "s",
+    "relevant_files": ["src/app.py"],
+    "setup_steps": ["pip install -e ."],
+    "suggested_approach": ["edit greet"],
+    "open_questions": [],
 }
 
 

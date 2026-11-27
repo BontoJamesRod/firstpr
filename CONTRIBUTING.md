@@ -7,7 +7,7 @@ See [docs/getting-started.md](docs/getting-started.md). In short: create a virtu
 ## Workflow
 1. Create a branch: `git checkout -b feat/short-name`
 2. Make the change, with tests
-3. `pytest -q` must pass
+3. `pytest -q`, `ruff check firstpr tests` and `ruff format --check firstpr tests` must pass
 4. Update the docs this touches (architecture, roadmap checkbox, changelog)
 5. Commit with a clear message (`Add run_command sandbox tool`), push, open a pull request
 

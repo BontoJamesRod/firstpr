@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from typing import Callable
 
 import anthropic
 import httpx
@@ -45,6 +45,7 @@ class Usage:
             f"{self.turns} turns · {self.input_tokens:,} in / {self.output_tokens:,} out tokens"
             f" · ~${self.cost_usd:.2f} (estimate)"
         )
+
 
 SYSTEM_PROMPT = """\
 You are FirstPR, an agent that helps a developer land their first open-source contribution.
@@ -111,12 +112,12 @@ class Brief:
         def bullets(items: list[str], numbered: bool = False) -> str:
             if not items:
                 return "_none_"
-            return "\n".join(
-                f"{i}. {x}" if numbered else f"- {x}" for i, x in enumerate(items, 1)
-            )
+            return "\n".join(f"{i}. {x}" if numbered else f"- {x}" for i, x in enumerate(items, 1))
 
         evidence = (
-            f"## Evidence\n```text\n{self.evidence.strip()}\n```\n\n" if self.evidence.strip() else ""
+            f"## Evidence\n```text\n{self.evidence.strip()}\n```\n\n"
+            if self.evidence.strip()
+            else ""
         )
         return (
             f"# {self.title}\n\n"
@@ -279,7 +280,8 @@ def make_tools(
             summary: Plain-language explanation of the problem and where it lives in the code.
             relevant_files: Paths you actually opened that a contributor should start with.
             setup_steps: Commands/steps to install, run, and test the project, from its docs.
-            suggested_approach: Ordered steps for a fix. Stay at the level of a hint, not a full patch.
+            suggested_approach: Ordered steps for a fix. Stay at the level of a hint, not a
+                full patch.
             open_questions: Anything you couldn't confirm, or should ask maintainers first.
             verification: "reproduced" (you saw the bug happen in the sandbox), "ran_tests"
                 (the project's tests ran in the sandbox, bug not reproduced) or "read_only".
@@ -287,9 +289,8 @@ def make_tools(
                 read_only.
         """
         if verification not in VERIFICATION_LEVELS:
-            raise ToolError(
-                f"verification must be one of {', '.join(VERIFICATION_LEVELS)}; got {verification!r}"
-            )
+            levels = ", ".join(VERIFICATION_LEVELS)
+            raise ToolError(f"verification must be one of {levels}; got {verification!r}")
         if verification != "read_only" and not evidence.strip():
             raise ToolError("verification other than read_only needs evidence (commands + output)")
         if verification != "read_only" and sandbox is None:
@@ -345,7 +346,15 @@ def make_tools(
 
         return guard(go)
 
-    tools = [search_issues, read_issue, clone_repo, list_files, read_file, search_code, submit_brief]
+    tools = [
+        search_issues,
+        read_issue,
+        clone_repo,
+        list_files,
+        read_file,
+        search_code,
+        submit_brief,
+    ]
     if sandbox is not None:
         tools.insert(-1, run_command)
     return tools
@@ -392,7 +401,11 @@ def run_agent(
             final = message
             usage.add(message.usage)
             for block in message.content:
-                if block.type == "text" and block.text.strip() and message.stop_reason == "tool_use":
+                if (
+                    block.type == "text"
+                    and block.text.strip()
+                    and message.stop_reason == "tool_use"
+                ):
                     log(f"💭 {block.text.strip()}")
     finally:
         if sandbox:

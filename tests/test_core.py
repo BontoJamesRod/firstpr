@@ -36,17 +36,27 @@ def _fake_github(stars_by_repo: dict):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/search/issues":
             items = [
-                {"repository_url": f"https://api.github.com/repos/{repo}", "number": i,
-                 "title": f"issue {i}", "html_url": f"https://github.com/{repo}/issues/{i}",
-                 "labels": [], "comments": 0, "created_at": "2026-11-01T00:00:00Z", "body": ""}
+                {
+                    "repository_url": f"https://api.github.com/repos/{repo}",
+                    "number": i,
+                    "title": f"issue {i}",
+                    "html_url": f"https://github.com/{repo}/issues/{i}",
+                    "labels": [],
+                    "comments": 0,
+                    "created_at": "2026-11-01T00:00:00Z",
+                    "body": "",
+                }
                 for i, repo in enumerate(stars_by_repo, 1)
             ]
             return httpx.Response(200, json={"items": items})
         if request.url.path == "/search/repositories":
             wanted = [t.removeprefix("repo:") for t in request.url.params["q"].split()]
             # repos with stars=None are left out, like a repo GitHub couldn't return
-            found = [{"full_name": r, "stargazers_count": stars_by_repo[r]}
-                     for r in wanted if stars_by_repo.get(r) is not None]
+            found = [
+                {"full_name": r, "stargazers_count": stars_by_repo[r]}
+                for r in wanted
+                if stars_by_repo.get(r) is not None
+            ]
             return httpx.Response(200, json={"items": found})
         return httpx.Response(404, json={"message": "Not Found"})
 
@@ -56,7 +66,9 @@ def _fake_github(stars_by_repo: dict):
 def test_min_stars_filters_after_search():
     from firstpr.github import GitHubClient
 
-    gh = GitHubClient(token="", transport=_fake_github({"a/big": 500, "b/tiny": 3, "c/limited": None}))
+    gh = GitHubClient(
+        token="", transport=_fake_github({"a/big": 500, "b/tiny": 3, "c/limited": None})
+    )
     issues = gh.search_issues("q", limit=10, min_stars=50)
     # tiny repo dropped; repo whose stars couldn't be looked up is kept (marked unknown)
     assert [i.repo for i in issues] == ["a/big", "c/limited"]
@@ -76,11 +88,21 @@ def test_star_lookup_is_one_batched_search():
     def handler(req):
         calls.append(req.url.path)
         if req.url.path == "/search/issues":
-            items = [{"repository_url": f"https://api.github.com/repos/o/r{i}", "number": i,
-                      "title": "t", "html_url": "u", "labels": []} for i in range(12)]
+            items = [
+                {
+                    "repository_url": f"https://api.github.com/repos/o/r{i}",
+                    "number": i,
+                    "title": "t",
+                    "html_url": "u",
+                    "labels": [],
+                }
+                for i in range(12)
+            ]
             return httpx.Response(200, json={"items": items})
-        return httpx.Response(200, json={"items": [
-            {"full_name": f"o/r{i}", "stargazers_count": 100} for i in range(12)]})
+        return httpx.Response(
+            200,
+            json={"items": [{"full_name": f"o/r{i}", "stargazers_count": 100} for i in range(12)]},
+        )
 
     gh = GitHubClient(token="", transport=httpx.MockTransport(handler))
     assert len(gh.search_issues("q", limit=5, min_stars=50)) == 5
@@ -93,9 +115,15 @@ def test_rate_limit_message_is_actionable():
     from firstpr.github import GitHubClient
 
     def handler(req):
-        return httpx.Response(403, headers={"x-ratelimit-remaining": "0",
-                                            "x-ratelimit-limit": "60",
-                                            "x-ratelimit-reset": "1893456000"}, json={})
+        return httpx.Response(
+            403,
+            headers={
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-limit": "60",
+                "x-ratelimit-reset": "1893456000",
+            },
+            json={},
+        )
 
     gh = GitHubClient(token="", transport=httpx.MockTransport(handler))
     with pytest.raises(httpx.HTTPStatusError, match="rate limit reached.*GITHUB_TOKEN"):
@@ -117,12 +145,18 @@ def test_default_workspace_is_short():
 
 
 def test_parse_issue():
-    issue = parse_issue({
-        "repository_url": "https://api.github.com/repos/acme/demo",
-        "number": 7, "title": "Fix typo", "html_url": "https://github.com/acme/demo/issues/7",
-        "labels": [{"name": "good first issue"}], "comments": 2,
-        "created_at": "2026-01-02T00:00:00Z", "body": None,
-    })
+    issue = parse_issue(
+        {
+            "repository_url": "https://api.github.com/repos/acme/demo",
+            "number": 7,
+            "title": "Fix typo",
+            "html_url": "https://github.com/acme/demo/issues/7",
+            "labels": [{"name": "good first issue"}],
+            "comments": 2,
+            "created_at": "2026-01-02T00:00:00Z",
+            "body": None,
+        }
+    )
     assert issue.repo == "acme/demo" and issue.number == 7 and issue.body == ""
     assert "acme/demo#7" in issue.short()
 
@@ -141,7 +175,9 @@ def test_usage_cost_estimate():
     from firstpr.agent import Usage
 
     u = Usage()
-    u.add(SimpleNamespace(input_tokens=1_000_000, output_tokens=100_000, cache_read_input_tokens=None))
+    u.add(
+        SimpleNamespace(input_tokens=1_000_000, output_tokens=100_000, cache_read_input_tokens=None)
+    )
     assert u.turns == 1 and abs(u.cost_usd - 6.0) < 1e-9  # $4 in + $2 out
     assert "~$6.00" in str(u)
 
@@ -162,7 +198,9 @@ def test_list_read_search(ws):
     assert ws.search_code("acme/demo", "nope_nothing") == "no matches"
 
 
-@pytest.mark.parametrize("bad", ["../../secret.txt", "/../../secret.txt", "src/../../../secret.txt"])
+@pytest.mark.parametrize(
+    "bad", ["../../secret.txt", "/../../secret.txt", "src/../../../secret.txt"]
+)
 def test_path_escape_blocked(ws, bad):
     with pytest.raises(WorkspaceError):
         ws.read_file("acme/demo", bad)
@@ -188,11 +226,19 @@ def test_tools_wrap_errors_and_collect_briefs(ws):
     tools = {t.name: t for t in make_tools(gh=None, ws=ws, briefs=briefs, log=lambda _: None)}
     with pytest.raises(ToolError):
         tools["read_file"].call({"repo": "acme/demo", "path": "../../secret.txt"})
-    msg = tools["submit_brief"].call({
-        "repo": "acme/demo", "issue_url": "u", "title": "Fix greet", "difficulty": 9,
-        "fit_reason": "f", "summary": "s", "relevant_files": ["src/app.py"],
-        "setup_steps": ["pip install -e ."], "suggested_approach": ["edit greet"],
-        "open_questions": [],
-    })
+    msg = tools["submit_brief"].call(
+        {
+            "repo": "acme/demo",
+            "issue_url": "u",
+            "title": "Fix greet",
+            "difficulty": 9,
+            "fit_reason": "f",
+            "summary": "s",
+            "relevant_files": ["src/app.py"],
+            "setup_steps": ["pip install -e ."],
+            "suggested_approach": ["edit greet"],
+            "open_questions": [],
+        }
+    )
     assert "Brief #1" in msg and briefs[0].difficulty == 5
     assert "`src/app.py`" in briefs[0].to_markdown()

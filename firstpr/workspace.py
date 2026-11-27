@@ -71,8 +71,19 @@ class Workspace:
         # core.longpaths: let git on Windows write paths over 260 characters
         git = ["git", "-c", "core.longpaths=true"]
         if sha is None:
-            steps = [[*git, "clone", "--depth", "1", "--single-branch",
-                      "--filter=blob:limit=2m", "--quiet", url, str(dest)]]
+            steps = [
+                [
+                    *git,
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--single-branch",
+                    "--filter=blob:limit=2m",
+                    "--quiet",
+                    url,
+                    str(dest),
+                ]
+            ]
         else:
             # Exactly one commit, no later history: the fix must not be in the clone.
             dest.mkdir(parents=True)
@@ -80,8 +91,17 @@ class Workspace:
             steps = [
                 [*git, *d, "init", "--quiet"],
                 [*git, *d, "remote", "add", "origin", url],
-                [*git, *d, "fetch", "--depth", "1", "--filter=blob:limit=2m", "--quiet",
-                 "origin", sha],
+                [
+                    *git,
+                    *d,
+                    "fetch",
+                    "--depth",
+                    "1",
+                    "--filter=blob:limit=2m",
+                    "--quiet",
+                    "origin",
+                    sha,
+                ],
                 [*git, *d, "checkout", "--quiet", "FETCH_HEAD"],
             ]
         try:
@@ -128,7 +148,9 @@ class Workspace:
             lines.append(f"... (truncated at {MAX_LIST_ENTRIES} entries; list a subdirectory)")
         return "\n".join(lines) or "(empty)"
 
-    def read_file(self, repo: str, path: str, start_line: int = 1, end_line: int | None = None) -> str:
+    def read_file(
+        self, repo: str, path: str, start_line: int = 1, end_line: int | None = None
+    ) -> str:
         target = self._safe_path(repo, path)
         if not target.is_file():
             raise WorkspaceError(f"not a file: {path!r}")
@@ -150,7 +172,20 @@ class Workspace:
 
     def search_code(self, repo: str, pattern: str, max_results: int = 50) -> str:
         base = self._safe_path(repo, "")
-        cmd = ["git", "-c", "core.longpaths=true", "-C", str(base), "grep", "-n", "-I", "-E", "--max-count=5", "-e", pattern]
+        cmd = [
+            "git",
+            "-c",
+            "core.longpaths=true",
+            "-C",
+            str(base),
+            "grep",
+            "-n",
+            "-I",
+            "-E",
+            "--max-count=5",
+            "-e",
+            pattern,
+        ]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         if proc.returncode == 1:
             return "no matches"
