@@ -66,6 +66,18 @@ Per case, comparing brief `relevant_files` with `gold_files` (paths normalized):
 
 Results go to `results.json` and a Markdown table, `results.md`, in the run folder.
 
+### Lesson from the first full run: separate easy from hard
+
+The first 23-case run scored 23/23, but **18 of the 23 issue texts already named a file the fix
+changed** ("the bug is in `parse.py`"). A hit there shows the agent read the issue, not that it
+found the code. So every case is now tagged `gold_in_issue` (the issue text names a gold file
+by path, or by a non-generic file name), the report shows the hit rate on the *unnamed* subset
+separately, and `firstpr eval build --hard` builds a dataset of only unnamed issues
+(`evals/dataset-hard.jsonl`). The hard set is the one to improve against.
+
+Crashed runs (the agent never started: bad config, auth, launch errors) are reported but not
+scored, so infrastructure problems don't look like agent misses.
+
 ## Known limitations (stated in every report)
 
 - **Small sample.** Start with 10–30 cases; widen the confidence interval accordingly

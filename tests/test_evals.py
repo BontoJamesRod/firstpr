@@ -174,6 +174,31 @@ def test_gold_named_in_issue():
     assert not gold_named_in_issue(generic)  # too generic to count as pointing at the file
 
 
+def test_folder_credit_only_for_files_the_fix_created():
+    c = make_case(gold=("demo/new-example.json", "src/core.py"))
+    c.added_files = ["demo/new-example.json"]
+    s = score_case(c, {"relevant_files": ["demo/README.md"]})
+    assert s["hit"] and s["new_file_folder_hit"] and not s["strict_hit"]
+    # same folder as an *existing* gold file earns nothing
+    s = score_case(c, {"relevant_files": ["src/other.py"]})
+    assert not s["hit"]
+
+
+def test_prompt_tips_switch(tmp_path):
+    from firstpr.agent import CODE_SEARCH_TIPS, SYSTEM_PROMPT
+
+    assert CODE_SEARCH_TIPS in SYSTEM_PROMPT  # the product gets the same guidance
+    prompts = []
+
+    def fake(cmd, **kw):
+        prompts.append(cmd[cmd.index("-p") + 1])
+        return subprocess.CompletedProcess(cmd, 0, "{}", "")
+
+    run_case(make_case(), tmp_path / "a", runner=fake)
+    run_case(make_case(), tmp_path / "b", runner=fake, tips=False)
+    assert CODE_SEARCH_TIPS in prompts[0] and CODE_SEARCH_TIPS not in prompts[1]
+
+
 def test_score_case():
     case = make_case(gold=("src/a.py", "src/b.py"))
     s = score_case(case, {"relevant_files": ["src/a.py:10", "src/c.py"]})

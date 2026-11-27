@@ -49,7 +49,22 @@ class Usage:
         )
 
 
-SYSTEM_PROMPT = """\
+# Shared by the product prompt and the eval prompt, so evals measure what users get.
+# Added after the hard-set baseline: one miss came from a new feature whose fix also had to
+# register it in an existing metadata file the agent never searched for.
+CODE_SEARCH_TIPS = """\
+Finding the code:
+- Start from concrete strings in the issue (error messages, CLI flags, option and setting names, \
+UI text, function names) and `search_code` for them.
+- For a new feature, find the closest existing sibling (a similar command, rule, provider, \
+module) and search for its name across the repo: features are usually wired up in more places \
+than their own file (registries, metadata or config files, `__init__` exports, CLI parsers, \
+routes). Those wiring files usually change too.
+- List the files the change must edit, most likely first. A file that is only related \
+background goes in the summary, not in relevant_files."""
+
+SYSTEM_PROMPT = (
+    """\
 You are FirstPR, an agent that helps a developer land their first open-source contribution.
 
 Your job: find open GitHub issues that fit the developer's profile, check each one by reading \
@@ -87,7 +102,11 @@ that actually worked into `setup_steps`. If you could not confirm something, say
 
 Stop once you have submitted the requested number of briefs, or when you've run out of good \
 candidates. Finish with a two- or three-sentence summary of what you found.
+
 """
+    + CODE_SEARCH_TIPS
+    + "\n"
+)
 
 
 VERIFICATION_LEVELS = {

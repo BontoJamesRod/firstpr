@@ -23,6 +23,7 @@ from pathlib import Path
 
 import httpx
 
+from .agent import CODE_SEARCH_TIPS
 from .github import GitHubClient
 
 # ---------------------------------------------------------------------------------------
@@ -70,6 +71,9 @@ class EvalCase:
     base_sha: str
     gold_files: list[str]
     all_changed_files: list[str] = field(default_factory=list)
+    # gold files the fix *created*: no agent can name a path that doesn't exist yet, so naming a
+    # file in the same folder counts (reported separately as "folder of a new file")
+    added_files: list[str] = field(default_factory=list)
     language: str = ""
 
 
@@ -118,6 +122,9 @@ def build_case(gh: GitHubClient, item: dict, language: str = "") -> tuple[EvalCa
         base_sha=pr["base"]["sha"],
         gold_files=gold,
         all_changed_files=changed,
+        added_files=[
+            f["filename"] for f in files if f.get("status") == "added" and f["filename"] in gold
+        ],
         language=language,
     )
     return case, "ok"
@@ -245,8 +252,12 @@ def run_case(
     timeout_s: int = 900,
     runner: Runner | None = None,
     model: str | None = None,
+    tips: bool = True,
 ) -> dict:
-    """Run the agent on one case. Writes mcp.json, claude.json and briefs/ in the case folder."""
+    """Run the agent on one case. Writes mcp.json, claude.json and briefs/ in the case folder.
+
+    `tips=False` leaves out CODE_SEARCH_TIPS, reproducing the prompt of the first hard-set
+    baseline, for A/B comparisons."""
     runner = runner or subprocess.run
     # Absolute: claude runs with cwd=cdir, so a relative --mcp-config path would be doubled.
     cdir = run_dir.resolve() / case_dir_name(case)
@@ -278,6 +289,8 @@ def run_case(
         title=case.title,
         body=case.body.strip()[:6000] or "(no description)",
     )
+    if tips:
+        prompt += "\n" + CODE_SEARCH_TIPS + "\n"
     cmd = [
         _claude_exe(),
         "-p",
@@ -341,6 +354,7 @@ def run_eval(
     runner: Runner | None = None,
     model: str | None = None,
     log: Callable[[str], None] = print,
+    tips: bool = True,
 ) -> Path:
     run_dir.mkdir(parents=True, exist_ok=True)
     save_dataset(cases, run_dir / "cases.jsonl")
@@ -349,7 +363,7 @@ def run_eval(
             log(f"[{i}/{len(cases)}] {case.id}: already done, skipping")
             continue
         log(f"[{i}/{len(cases)}] {case.id} ...")
-        meta = run_case(case, run_dir, sandbox=sandbox, runner=runner, model=model)
+        meta = run_case(case, run_dir, sandbox=sandbox, runner=runner, model=model, tips=tips)
         status = "error" if meta.get("is_error") else "ok"
         log(f"    {status} in {meta['duration_s']}s")
     return run_dir
@@ -414,10 +428,19 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
     predicted = list(dict.fromkeys(p for p in predicted if p))
     pred_set = set(predicted)
     matched = gold & pred_set
+    # Folder credit, only for files the fix created: the brief named a file in that folder.
+    new_dirs = {
+        p.rsplit("/", 1)[0] if "/" in p else "" for p in map(normalize_path, case.added_files)
+    }
+    folder_hit = not matched and any(
+        (p.rsplit("/", 1)[0] if "/" in p else "") in new_dirs for p in predicted
+    )
     return {
         "case": case.id,
         "completed": True,
-        "hit": bool(matched),
+        "hit": bool(matched) or folder_hit,
+        "strict_hit": bool(matched),
+        "new_file_folder_hit": folder_hit,
         "top1": bool(predicted) and predicted[0] in gold,
         "recall": len(matched) / len(gold) if gold else 0.0,
         "precision": len(matched) / len(pred_set) if pred_set else 0.0,
@@ -481,6 +504,8 @@ def score_run(run_dir: Path) -> dict:
         "file_hit": hits,
         "file_hit_rate": hits / n if n else 0.0,
         "file_hit_ci95": _wilson(hits, n),
+        "strict_hit": sum(r.get("strict_hit", r["hit"]) for r in scored),
+        "new_file_folder_hits": sum(r.get("new_file_folder_hit", False) for r in scored),
         "top1_rate": sum(r.get("top1", False) for r in rows_for_means) / n if n else 0.0,
         "mean_recall": statistics.mean(r["recall"] for r in rows_for_means) if n else 0.0,
         "mean_precision": statistics.mean(r["precision"] for r in rows_for_means) if n else 0.0,
@@ -518,6 +543,8 @@ def render_markdown(result: dict) -> str:
         "| Metric | Value |",
         "|---|---|",
         f"| Cases scored | {s['cases']} |",
+        f"| Hits on an existing file the fix changed (strict) | {s['strict_hit']}/{s['cases']} |",
+        f"| Hits by naming the folder of a file the fix created | {s['new_file_folder_hits']} |",
         f"| Runs that crashed before the agent worked (not scored) | {s['errored']} |",
         f"| Briefs submitted | {s['completed']}/{s['cases']} |",
         f"| First-listed file was right (top-1) | {pct(s['top1_rate'])} |",
@@ -532,6 +559,8 @@ def render_markdown(result: dict) -> str:
     for r in result["cases"]:
         if r.get("infra_error"):
             mark = "⚠️ run error"
+        elif r.get("new_file_folder_hit"):
+            mark = "✅ (folder of new file)"
         else:
             mark = "✅" if r["hit"] else ("❌" if r["completed"] else "❌ no brief")
         named = ", ".join(f"`{p}`" for p in r["predicted"][:5]) or "—"
