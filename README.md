@@ -36,6 +36,7 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 | Tool | What it does |
 |---|---|
 | `search_issues` | GitHub issue search (open, unassigned, labeled, filtered by language and stars) |
+| `read_issue` | Reads the issue thread and linked PRs, so it skips work someone already claimed |
 | `clone_repo` | Shallow-clones a public repo into a local workspace |
 | `list_files` / `read_file` / `search_code` | Read-only code exploration, limited to the clone |
 | `submit_brief` | Saves a structured brief (written out as Markdown and JSON) |

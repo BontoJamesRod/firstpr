@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- **New tool `read_issue`:** reads an issue's body, comments, assignees and linked pull
+  requests. The agent now checks the thread before cloning and skips work someone has claimed;
+  for umbrella issues it picks an unclaimed part
 - Fix: `min_stars` emptied every keyword search. `stars:` is a repo-search qualifier, so it's
   no longer put in the issue query; repo stars are looked up (cached) and filtered after the
   search, and each result shows its star count

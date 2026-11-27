@@ -12,7 +12,7 @@ flowchart LR
     CLI --> A[agent.py<br/>run_agent]
     A <-->|messages + tool calls| C{{Claude<br/>claude-opus-5-5}}
     A --> T[Tools]
-    T -->|search_issues| GH[(GitHub<br/>REST API)]
+    T -->|search_issues · read_issue| GH[(GitHub<br/>REST API)]
     T -->|clone_repo| G[git clone<br/>--depth 1]
     G --> WS[(~/.firstpr/workspaces<br/>local clones)]
     T -->|list_files · read_file · search_code| WS
@@ -22,12 +22,12 @@ flowchart LR
 
 ## Two brains, one toolbox
 
-The six tools are defined **once** (`make_tools()` in `agent.py`) and served two ways:
+The seven tools are defined **once** (`make_tools()` in `agent.py`) and served two ways:
 
 ```mermaid
 flowchart TB
     subgraph tools["make_tools(): one definition"]
-        T1[search_issues] & T2[clone_repo] & T3[list_files] & T4[read_file] & T5[search_code] & T6[submit_brief]
+        T1[search_issues] & T7[read_issue] & T2[clone_repo] & T3[list_files] & T4[read_file] & T5[search_code] & T6[submit_brief]
     end
     subgraph A["Backend A: MCP (free with a Claude subscription)"]
         CC[Claude Code] <-->|MCP over stdio| M[mcp_server.py<br/>firstpr mcp]
@@ -77,7 +77,7 @@ What a typical run looks like as decisions:
 flowchart TD
     S[Search issues] --> P{Promising<br/>candidates?}
     P -- no --> R[Refine query:<br/>other keywords / labels] --> S
-    P -- yes --> CL[Clone repo]
+    P -- yes --> RI{read_issue:<br/>already claimed?}
     CL --> E[Explore: README, CONTRIBUTING,<br/>grep for the code the issue mentions]
     E --> V{Issue holds up?}
     V -- "vague / already fixed /<br/>too big / poor fit" --> D[Drop it, note why] --> N
@@ -92,7 +92,7 @@ flowchart TD
 | File | Responsibility | Talks to |
 |---|---|---|
 | `firstpr/cli.py` | Parses arguments, calls `run_agent`, writes the brief files | `agent`, `github` |
-| `firstpr/agent.py` | System prompt, the 6 tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace` |
+| `firstpr/agent.py` | System prompt, the 7 tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace` |
 | `firstpr/mcp_server.py` | Serves the same tools and prompt over MCP; writes briefs as they arrive | `agent`, MCP clients |
 | `firstpr/github.py` | Builds search queries and calls GitHub's issue search | GitHub REST API |
 | `firstpr/workspace.py` | Clones repos; read-only `list` / `read` / `grep` inside a clone | `git`, local disk |
@@ -101,7 +101,8 @@ flowchart TD
 
 | Tool | Input | Output | Side effects |
 |---|---|---|---|
-| `search_issues` | keywords, language, label, min_stars, limit | issue list with a body preview | GitHub API call |
+| `search_issues` | keywords, language, label, min_stars, limit | issue list with a body preview and repo stars | GitHub API calls |
+| `read_issue` | repo, number | body, comments, assignees, linked PRs | GitHub API calls |
 | `clone_repo` | `owner/name` | top-level file layout | shallow clone into `~/.firstpr/workspaces/` |
 | `list_files` | repo, path, depth | file tree (max 300 entries) | none |
 | `read_file` | repo, path, line range | numbered lines (max ~40 KB) | none |

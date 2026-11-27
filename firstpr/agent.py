@@ -55,12 +55,17 @@ How to work:
 1. Search for candidate issues with `search_issues`. Try several queries (different keywords, \
 labels such as "good first issue" or "help wanted", languages) until you have a shortlist of \
 promising, recent, unassigned issues from active-looking repos.
-2. For each promising candidate, `clone_repo`, then use `list_files`, `search_code` and \
+2. Before spending time on the code, call `read_issue` to read the full thread. Someone may \
+already have claimed it ("I'd like to work on this"), a maintainer may have narrowed or rejected \
+it, or an open pull request may already fix it. Drop issues whose work is taken. For umbrella \
+issues that list several parts, pick a part nobody has claimed, and name the claimed parts in \
+the brief so the developer doesn't step on anyone.
+3. For each candidate still standing, `clone_repo`, then use `list_files`, `search_code` and \
 `read_file` to locate the code the issue is about. Read the README / CONTRIBUTING docs to learn \
 how the project is set up and tested.
-3. Drop candidates that turn out to be vague, already fixed in the code, too large for a \
+4. Drop candidates that turn out to be vague, already fixed in the code, too large for a \
 newcomer, or a poor fit for the profile. Say briefly why you dropped them.
-4. For each issue that holds up, call `submit_brief` once. Only cite files and functions you \
+5. For each issue that holds up, call `submit_brief` once. Only cite files and functions you \
 actually opened. If you could not confirm something, say so in `open_questions` instead of \
 guessing.
 
@@ -162,6 +167,19 @@ def make_tools(
         return f"query: {q}{stars_note}\n\n" + "\n---\n".join(i.short() for i in issues)
 
     @beta_tool
+    def read_issue(repo: str, number: int) -> str:
+        """Read an issue's full thread: body, comments, assignees, and linked pull requests.
+
+        Use it before cloning, to see whether the work is already claimed or in progress.
+
+        Args:
+            repo: Repository in "owner/name" form.
+            number: The issue number.
+        """
+        log(f"💬 issue: {repo}#{number}")
+        return guard(lambda: gh.get_issue_thread(repo, int(number))).render()
+
+    @beta_tool
     def clone_repo(repo: str) -> str:
         """Shallow-clone a public GitHub repository so its code can be explored.
 
@@ -252,7 +270,7 @@ def make_tools(
         where = on_brief(brief) if on_brief else None
         return f"Brief #{len(briefs)} saved." + (f" Written to {where}" if where else "")
 
-    return [search_issues, clone_repo, list_files, read_file, search_code, submit_brief]
+    return [search_issues, read_issue, clone_repo, list_files, read_file, search_code, submit_brief]
 
 
 def run_agent(

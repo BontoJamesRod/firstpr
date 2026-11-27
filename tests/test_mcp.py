@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from firstpr.cli import mcp_config
 from firstpr.mcp_server import build_server
 
-EXPECTED_TOOLS = {"search_issues", "clone_repo", "list_files", "read_file", "search_code", "submit_brief"}
+EXPECTED_TOOLS = {"search_issues", "read_issue", "clone_repo", "list_files", "read_file", "search_code", "submit_brief"}
 
 BRIEF = {
     "repo": "acme/demo", "issue_url": "https://github.com/acme/demo/issues/1", "title": "Fix greet",
@@ -37,7 +37,7 @@ def text_of(result) -> str:
     return "".join(getattr(c, "text", "") for c in result.content)
 
 
-def test_exposes_all_six_tools(server):
+def test_exposes_all_seven_tools(server):
     tools = run(server.list_tools())
     assert {t.name for t in tools} == EXPECTED_TOOLS
     read = next(t for t in tools if t.name == "read_file")

@@ -111,6 +111,132 @@ class GitHubClient:
                 break
         return kept
 
+    def get_issue_thread(self, repo: str, number: int, max_comments: int = 30) -> IssueThread:
+        """Fetch an issue with its comments and the pull requests that reference it."""
+        resp = self._http.get(f"/repos/{repo}/issues/{number}")
+        if resp.status_code == 404:
+            raise httpx.HTTPStatusError(
+                f"{repo}#{number} not found", request=resp.request, response=resp
+            )
+        resp.raise_for_status()
+        data = resp.json()
+        if "pull_request" in data:
+            raise httpx.HTTPStatusError(
+                f"{repo}#{number} is a pull request, not an issue",
+                request=resp.request, response=resp,
+            )
+        issue = data
+        comments = []
+        if issue.get("comments"):
+            c = self._http.get(
+                f"/repos/{repo}/issues/{number}/comments", params={"per_page": max_comments}
+            )
+            c.raise_for_status()
+            comments = [
+                Comment(
+                    author=(x.get("user") or {}).get("login", "?"),
+                    created_at=x.get("created_at", ""),
+                    body=x.get("body") or "",
+                )
+                for x in c.json()
+            ]
+        return IssueThread(
+            repo=repo,
+            number=number,
+            title=issue.get("title", ""),
+            state=issue.get("state", ""),
+            assignees=[a["login"] for a in issue.get("assignees") or []],
+            labels=[lbl["name"] for lbl in issue.get("labels", [])],
+            body=issue.get("body") or "",
+            total_comments=issue.get("comments", 0),
+            comments=comments,
+            linked_prs=self._linked_prs(repo, number),
+        )
+
+    def _linked_prs(self, repo: str, number: int) -> list[LinkedPR] | None:
+        """PRs that mention the issue (timeline cross-references). None if unavailable."""
+        try:
+            resp = self._http.get(
+                f"/repos/{repo}/issues/{number}/timeline", params={"per_page": 100}
+            )
+            if not resp.is_success:
+                return None
+            prs: dict[str, LinkedPR] = {}
+            for ev in resp.json():
+                src = (ev.get("source") or {}).get("issue") or {}
+                if ev.get("event") != "cross-referenced" or "pull_request" not in src:
+                    continue
+                merged = bool((src.get("pull_request") or {}).get("merged_at"))
+                prs[src["html_url"]] = LinkedPR(
+                    url=src["html_url"],
+                    title=src.get("title", ""),
+                    author=(src.get("user") or {}).get("login", "?"),
+                    state="merged" if merged else src.get("state", "?"),
+                )
+            return list(prs.values())
+        except httpx.HTTPError:
+            return None
+
+
+@dataclass
+class Comment:
+    author: str
+    created_at: str
+    body: str
+
+
+@dataclass
+class LinkedPR:
+    url: str
+    title: str
+    author: str
+    state: str  # "open", "closed" or "merged"
+
+
+@dataclass
+class IssueThread:
+    repo: str
+    number: int
+    title: str
+    state: str
+    assignees: list[str]
+    labels: list[str]
+    body: str
+    total_comments: int
+    comments: list[Comment]
+    linked_prs: list[LinkedPR] | None  # None = couldn't check
+
+    def render(self, body_chars: int = 3000, comment_chars: int = 800) -> str:
+        def clip(text: str, n: int) -> str:
+            text = text.strip().replace("\r", "")
+            return text if len(text) <= n else text[:n] + "…"
+
+        lines = [
+            f"# {self.repo}#{self.number}: {self.title}",
+            f"state: {self.state} | assignees: {', '.join(self.assignees) or 'none'}"
+            f" | labels: {', '.join(self.labels) or 'none'}",
+            "",
+            "## Body",
+            clip(self.body, body_chars) or "(empty)",
+            "",
+        ]
+        if self.linked_prs is None:
+            lines.append("## Linked pull requests\n(couldn't check)")
+        elif not self.linked_prs:
+            lines.append("## Linked pull requests\nnone")
+        else:
+            lines.append("## Linked pull requests")
+            lines += [f"- [{p.state}] {p.title} by @{p.author}: {p.url}" for p in self.linked_prs]
+        shown = len(self.comments)
+        lines += ["", f"## Comments ({self.total_comments})"]
+        if shown < self.total_comments:
+            lines.append(f"(showing the first {shown})")
+        for c in self.comments:
+            lines.append(f"- {c.created_at[:10]} @{c.author}: {clip(c.body, comment_chars)}")
+        if not self.comments:
+            lines.append("none")
+        return "\n".join(lines)
+
 
 def parse_issue(item: dict) -> Issue:
     # repository_url looks like https://api.github.com/repos/owner/name
