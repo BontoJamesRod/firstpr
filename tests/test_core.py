@@ -131,6 +131,7 @@ def test_placeholder_github_token_ignored(monkeypatch):
     from firstpr.github import GitHubClient
 
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_...")
+    monkeypatch.setattr("firstpr.github._gh_cli_token", lambda: "")  # ignore a real gh login
     assert "Authorization" not in GitHubClient()._http.headers
 
 

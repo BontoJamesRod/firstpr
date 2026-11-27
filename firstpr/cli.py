@@ -70,7 +70,57 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     """Serve the tools over MCP (stdio). Claude Code starts this for you."""
     from .mcp_server import serve
 
-    serve(args.workspace, args.out, use_sandbox=not args.no_sandbox)
+    eval_pin = None
+    if args.eval_pin:
+        repo, sep, sha = args.eval_pin.partition("@")
+        if not sep or not sha:
+            print("--eval-pin must look like owner/name@<commit sha>", file=sys.stderr)
+            return 2
+        eval_pin = (repo, sha)
+    serve(args.workspace, args.out, use_sandbox=not args.no_sandbox, eval_pin=eval_pin)
+    return 0
+
+
+def cmd_eval_build(args: argparse.Namespace) -> int:
+    from .evals import build_dataset, load_dataset, save_dataset
+
+    gh = GitHubClient()
+    if not gh.authenticated:
+        print("note: no GitHub token found (GITHUB_TOKEN or `gh auth login`); GitHub allows only "
+              "60 requests/hour without one, about 15-20 cases. The build stops cleanly at the "
+              "limit, and --append adds more later.", file=sys.stderr)
+    path = Path(args.out)
+    existing = {c.id for c in load_dataset(path)} if args.append and path.exists() else set()
+    cases = build_dataset(gh, language=args.language, limit=args.limit, label=args.label,
+                          exclude_ids=existing, min_stars=args.min_stars)
+    save_dataset(cases, path, append=args.append)
+    print(f"{len(cases)} new case(s) written to {path} ({len(existing) + len(cases)} total)")
+    return 0 if cases else 1
+
+
+def cmd_eval_run(args: argparse.Namespace) -> int:
+    from .evals import load_dataset, run_eval, score_run
+
+    cases = load_dataset(Path(args.dataset))
+    if args.case:
+        cases = [c for c in cases if c.id in args.case]
+    cases = cases[: args.limit] if args.limit else cases
+    run_dir = Path(args.resume) if args.resume else (
+        Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S"))
+    print(f"Running {len(cases)} case(s) through Claude Code -> {run_dir}")
+    run_eval(cases, run_dir, sandbox=args.sandbox, model=args.model)
+    result = score_run(run_dir)
+    print("\n" + (run_dir / "results.md").read_text(encoding="utf-8").split("\n\n| Issue")[0])
+    print(f"\nFull table: {run_dir / 'results.md'}")
+    return 0 if result["summary"]["cases"] else 1
+
+
+def cmd_eval_score(args: argparse.Namespace) -> int:
+    from .evals import score_run
+
+    run_dir = Path(args.run)
+    score_run(run_dir)
+    print((run_dir / "results.md").read_text(encoding="utf-8"))
     return 0
 
 
@@ -100,6 +150,21 @@ def cmd_setup_claude(args: argparse.Namespace) -> int:
     return 0
 
 
+SECRET_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN")
+
+
+def drop_placeholder_secrets() -> None:
+    """Remove unfilled `.env.example` placeholders (e.g. `sk-ant-...`) from the environment.
+
+    Left in place they look like real credentials: a child `claude` would try the fake API key
+    instead of the user's subscription login and fail with 401.
+    """
+    for name in SECRET_VARS:
+        value = os.environ.get(name, "").strip()
+        if value.endswith("...") or (name in os.environ and not value):
+            os.environ.pop(name, None)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="firstpr", description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -126,7 +191,32 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--workspace", default=None, help="default ~/.firstpr/workspaces")
     m.add_argument("--out", default="briefs")
     m.add_argument("--no-sandbox", action="store_true", help="don't offer run_command")
+    m.add_argument("--eval-pin", default=None, metavar="OWNER/NAME@SHA",
+                   help="eval mode: only this repo at this commit; no issue search or threads")
     m.set_defaults(func=cmd_mcp)
+
+    ev = sub.add_parser("eval", help="measure FirstPR on issues with a known fix")
+    evs = ev.add_subparsers(dest="eval_command", required=True)
+    eb = evs.add_parser("build", help="collect closed issues + the merged PRs that fixed them")
+    eb.add_argument("--language", default="python")
+    eb.add_argument("--label", default="good first issue")
+    eb.add_argument("--limit", type=int, default=20)
+    eb.add_argument("--min-stars", type=int, default=50, help="skip repos with fewer stars")
+    eb.add_argument("--out", default="evals/dataset.jsonl")
+    eb.add_argument("--append", action="store_true", help="add to an existing dataset")
+    eb.set_defaults(func=cmd_eval_build)
+    er = evs.add_parser("run", help="run the agent on the dataset via Claude Code (`claude -p`)")
+    er.add_argument("--dataset", default="evals/dataset.jsonl")
+    er.add_argument("--limit", type=int, default=0, help="only the first N cases")
+    er.add_argument("--case", action="append", help="only this case id (repeatable)")
+    er.add_argument("--out", default="evals/runs")
+    er.add_argument("--resume", default=None, help="continue an earlier run folder")
+    er.add_argument("--sandbox", action="store_true", help="offer run_command (slower)")
+    er.add_argument("--model", default=None, help="model for Claude Code, e.g. sonnet")
+    er.set_defaults(func=cmd_eval_run)
+    es = evs.add_parser("score", help="(re)score a run folder")
+    es.add_argument("run")
+    es.set_defaults(func=cmd_eval_score)
 
     sc = sub.add_parser("setup-claude", help="write .mcp.json so Claude Code can use FirstPR")
     sc.add_argument("--dir", default=".", help="project folder (default: current folder)")
@@ -137,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv(Path.cwd() / ".env", override=False)
     # Also the project's own .env: Claude Code may start `firstpr mcp` from another folder.
     load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    drop_placeholder_secrets()
     if sys.platform == "win32":
         # Windows terminals default to a legacy encoding that can't print the emoji log lines.
         for stream in (sys.stdout, sys.stderr):

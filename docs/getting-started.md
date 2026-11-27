@@ -200,6 +200,21 @@ folder whenever you like.
 | `--label` | `good first issue` | Required label |
 | `--limit` | 10 | Max results |
 
+## Measuring quality (evals)
+
+FirstPR can score itself on issues that a merged pull request already fixed: did the brief name
+a file the real fix changed? Method and limits: [design/v3-evals.md](design/v3-evals.md).
+
+```bash
+firstpr eval build --limit 20          # collect closed issues + their fixing PRs -> evals/dataset.jsonl
+firstpr eval run --limit 5             # agent briefs each one via Claude Code (uses your subscription)
+firstpr eval score evals/runs/<run>    # re-score a run; writes results.md
+```
+
+- `eval build` needs about 3 GitHub requests per case. Without a token that's ~15 cases per hour;
+  run `gh auth login` once (or set `GITHUB_TOKEN`) for 5,000/hour. `--append` adds to the dataset.
+- `eval run` needs the Claude Code CLI logged in (step 4A). Each case takes a few minutes and uses
+  subscription usage, so start with `--limit 5`. `--resume <run folder>` continues a stopped run.
 ## Cost and time
 
 One `find --count 3` run usually takes **2–6 minutes** and a few dozen tool calls. Its cost

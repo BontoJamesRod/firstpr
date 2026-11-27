@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+- **v3: evaluation suite.** `firstpr eval build` collects closed issues and the merged PRs
+  that fixed them; `firstpr eval run` has the agent brief each one on the pre-fix commit through
+  Claude Code (no API key), with the issue thread and search hidden; `firstpr eval score`
+  reports file-hit rate (with a 95% interval), top-1, recall, precision, time and cost.
+  `firstpr mcp --eval-pin` adds the leak-proof eval mode; the GitHub client also uses a
+  logged-in `gh` CLI token
 - **v1: Docker sandbox.** New `run_command` tool runs installs and tests for a cloned repo in a
   disposable container: repo copied in (no mounts), network only for commands that ask for it,
   all capabilities dropped, CPU/RAM/process limits, per-command kill timeout, self-removal after

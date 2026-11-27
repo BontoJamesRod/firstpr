@@ -81,17 +81,34 @@ def _log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
 
+EVAL_HIDDEN_TOOLS = {"search_issues", "read_issue"}
+EVAL_INSTRUCTIONS = (
+    "FirstPR evaluation mode: one repository is pinned to the commit an issue was reported "
+    "against. Clone it, find the code that would change to resolve the issue, and call "
+    "submit_brief once. Issue search and issue threads are not available."
+)
+
+
 def build_server(
     workspace_dir: str | None = None,
     out_dir: str = "briefs",
     sandbox: Sandbox | None = None,
+    eval_pin: tuple[str, str] | None = None,
 ) -> MCPServer:
+    """`eval_pin=(repo, sha)` turns on eval mode: only that repo, at that commit, can be cloned,
+    and the tools that would reveal the fix (issue search, the issue thread) are left out."""
     writer = BriefWriter(out_dir)
-    tools = make_tools(
-        GitHubClient(), Workspace(workspace_dir), [], _log, on_brief=writer, sandbox=sandbox
-    )
+    if eval_pin:
+        workspace = Workspace(workspace_dir, pins={eval_pin[0]: eval_pin[1]}, only_pinned=True)
+    else:
+        workspace = Workspace(workspace_dir)
+    tools = make_tools(GitHubClient(), workspace, [], _log, on_brief=writer, sandbox=sandbox)
+    if eval_pin:
+        tools = [t for t in tools if t.name not in EVAL_HIDDEN_TOOLS]
 
-    server = MCPServer("firstpr", instructions=SERVER_INSTRUCTIONS)
+    server = MCPServer(
+        "firstpr", instructions=EVAL_INSTRUCTIONS if eval_pin else SERVER_INSTRUCTIONS
+    )
     for tool in tools:
         # tool.func is the original typed function: MCP builds the schema from its signature
         # and docstring, exactly as the Anthropic SDK does. One definition, two backends.
@@ -118,12 +135,17 @@ def build_server(
     return server
 
 
-def serve(workspace_dir: str | None = None, out_dir: str = "briefs", use_sandbox: bool = True) -> None:
+def serve(
+    workspace_dir: str | None = None,
+    out_dir: str = "briefs",
+    use_sandbox: bool = True,
+    eval_pin: tuple[str, str] | None = None,
+) -> None:
     # Checked once at startup: if Docker starts later, restart the MCP client to get run_command.
     sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
     _log("firstpr: Docker sandbox " + ("on (run_command available)" if sandbox else "off"))
     try:
-        build_server(workspace_dir, out_dir, sandbox).run("stdio")
+        build_server(workspace_dir, out_dir, sandbox, eval_pin).run("stdio")
     finally:
         if sandbox:
             sandbox.close_all()

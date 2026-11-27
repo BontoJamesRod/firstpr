@@ -30,11 +30,27 @@ def default_workspace() -> Path:
     return Path.home() / ".firstpr" / "workspaces"
 
 
+SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+
+
 class Workspace:
-    def __init__(self, root: Path | str | None = None):
+    def __init__(
+        self,
+        root: Path | str | None = None,
+        pins: dict[str, str] | None = None,
+        only_pinned: bool = False,
+    ):
+        """`pins` maps owner/name -> commit SHA to check out instead of the default branch
+        (evals use the commit before the fix). With `only_pinned`, other repos can't be cloned.
+        """
         root = root if root is not None else default_workspace()
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        self.pins = {k.lower(): v for k, v in (pins or {}).items()}
+        self.only_pinned = only_pinned
+        for sha in self.pins.values():
+            if not SHA_RE.match(sha):
+                raise WorkspaceError(f"invalid commit SHA: {sha!r}")
 
     # ---- repo management -------------------------------------------------
     def repo_dir(self, repo: str) -> Path:
@@ -44,19 +60,35 @@ class Workspace:
 
     def clone(self, repo: str, timeout: int = 180) -> Path:
         dest = self.repo_dir(repo)
+        sha = self.pins.get(repo.lower())
+        if self.only_pinned and sha is None:
+            raise WorkspaceError(f"only {', '.join(self.pins)} can be cloned in this session")
         if (dest / ".git").exists():
             return dest
         if dest.exists():
             shutil.rmtree(dest)
-        cmd = [
-            # core.longpaths: let git on Windows write paths over 260 characters
-            "git", "-c", "core.longpaths=true", "clone", "--depth", "1", "--single-branch",
-            "--filter=blob:limit=2m", "--quiet",
-            f"https://github.com/{repo}.git", str(dest),
-        ]
+        url = f"https://github.com/{repo}.git"
+        # core.longpaths: let git on Windows write paths over 260 characters
+        git = ["git", "-c", "core.longpaths=true"]
+        if sha is None:
+            steps = [[*git, "clone", "--depth", "1", "--single-branch",
+                      "--filter=blob:limit=2m", "--quiet", url, str(dest)]]
+        else:
+            # Exactly one commit, no later history: the fix must not be in the clone.
+            dest.mkdir(parents=True)
+            d = ["-C", str(dest)]
+            steps = [
+                [*git, *d, "init", "--quiet"],
+                [*git, *d, "remote", "add", "origin", url],
+                [*git, *d, "fetch", "--depth", "1", "--filter=blob:limit=2m", "--quiet",
+                 "origin", sha],
+                [*git, *d, "checkout", "--quiet", "FETCH_HEAD"],
+            ]
         try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=timeout)
+            for cmd in steps:
+                subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=timeout)
         except subprocess.CalledProcessError as e:
+            shutil.rmtree(dest, ignore_errors=True)
             raise WorkspaceError(f"clone failed: {e.stderr.strip()[:500]}") from e
         except subprocess.TimeoutExpired as e:
             shutil.rmtree(dest, ignore_errors=True)

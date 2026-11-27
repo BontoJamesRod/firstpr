@@ -1,0 +1,437 @@
+"""Evaluation suite: does FirstPR point at the files the real fix changed?
+
+    firstpr eval build  -> evals/dataset.jsonl   (closed issues + the merged PR that fixed them)
+    firstpr eval run    -> evals/runs/<time>/    (agent briefs each issue on the pre-fix commit)
+    firstpr eval score  -> results.json + results.md
+
+See docs/design/v3-evals.md for the method and its limits.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+import httpx
+
+from .github import GitHubClient
+
+# ---------------------------------------------------------------------------------------
+# Dataset
+# ---------------------------------------------------------------------------------------
+
+MAX_GOLD_FILES = 5
+CLOSING_RE = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:[\w.-]+/[\w.-]+)?#{n}\b"
+NON_CODE_PATTERNS = [
+    r"(^|/)tests?/", r"(^|/)testing/", r"(^|/)__tests__/", r"(^|/)spec/",
+    r"(^|/)test_[^/]*$", r"(^|/)tests?\.[a-z]+$", r"(^|/)conftest\.py$", r"_test\.[a-z]+$", r"\.test\.[a-z]+$", r"\.spec\.[a-z]+$",
+    r"(^|/)docs?/", r"\.(md|rst|txt)$", r"(^|/)changelog", r"(^|/)changes/", r"(^|/)news/",
+    r"(^|/)\.github/",
+]
+
+
+def is_code_file(path: str) -> bool:
+    """False for tests, docs and changelog entries: the brief should point at the code to change."""
+    p = path.lower()
+    return not any(re.search(pat, p) for pat in NON_CODE_PATTERNS)
+
+
+@dataclass
+class EvalCase:
+    id: str  # owner/name#123
+    repo: str
+    issue_number: int
+    issue_url: str
+    title: str
+    body: str
+    pr_number: int
+    pr_url: str
+    base_sha: str
+    gold_files: list[str]
+    all_changed_files: list[str] = field(default_factory=list)
+    language: str = ""
+
+
+def _closing_prs(gh: GitHubClient, repo: str, number: int) -> list[dict]:
+    """Merged PRs from the issue's timeline, best match first."""
+    events = gh.get_json(f"/repos/{repo}/issues/{number}/timeline", {"per_page": 100})
+    prs = []
+    for ev in events:
+        src = (ev.get("source") or {}).get("issue") or {}
+        pr = src.get("pull_request") or {}
+        if ev.get("event") != "cross-referenced" or not pr.get("merged_at"):
+            continue
+        # Only PRs in the same repo: a fork's PR has a different base commit.
+        if f"/repos/{repo}/".lower() not in (src.get("repository_url", "") + "/").lower():
+            continue
+        closes = bool(re.search(CLOSING_RE.format(n=number), src.get("body") or "", re.I))
+        prs.append((not closes, src["number"]))
+    return [{"number": n} for _, n in sorted(set(prs))]
+
+
+def build_case(gh: GitHubClient, item: dict, language: str = "") -> tuple[EvalCase | None, str]:
+    """Turn one closed issue (search result) into a case, or (None, reason skipped)."""
+    repo = "/".join(item["repository_url"].rstrip("/").split("/")[-2:])
+    number = item["number"]
+    prs = _closing_prs(gh, repo, number)
+    if not prs:
+        return None, "no merged PR in the same repo"
+    pr_number = prs[0]["number"]
+    pr = gh.get_json(f"/repos/{repo}/pulls/{pr_number}")
+    files = gh.get_json(f"/repos/{repo}/pulls/{pr_number}/files", {"per_page": 100})
+    changed = [f["filename"] for f in files if f.get("status") != "removed"]
+    gold = [f for f in changed if is_code_file(f)]
+    if not gold:
+        return None, "fix changed only tests/docs"
+    if len(gold) > MAX_GOLD_FILES:
+        return None, f"fix touched {len(gold)} code files (> {MAX_GOLD_FILES})"
+    case = EvalCase(
+        id=f"{repo}#{number}",
+        repo=repo,
+        issue_number=number,
+        issue_url=item["html_url"],
+        title=item["title"],
+        body=item.get("body") or "",
+        pr_number=pr_number,
+        pr_url=pr["html_url"],
+        base_sha=pr["base"]["sha"],
+        gold_files=gold,
+        all_changed_files=changed,
+        language=language,
+    )
+    return case, "ok"
+
+
+def build_dataset(
+    gh: GitHubClient,
+    language: str = "python",
+    limit: int = 20,
+    label: str = "good first issue",
+    log: Callable[[str], None] = print,
+    exclude_ids: set[str] | None = None,
+    min_stars: int = 50,
+) -> list[EvalCase]:
+    q = (f'is:issue is:closed reason:completed linked:pr label:"{label}"'
+         + (f" language:{language}" if language else ""))
+    cases: list[EvalCase] = []
+    seen_repos: dict[str, int] = {}
+    page = 1
+    while len(cases) < limit and page <= 5:
+        items = gh.get_json("/search/issues", {"q": q, "per_page": 50, "page": page,
+                                               "sort": "updated"}).get("items", [])
+        if not items:
+            break
+        if min_stars:
+            # one batched repository search per page (search quota, not the 60/hour core budget)
+            gh.fetch_stars(["/".join(i["repository_url"].split("/")[-2:]) for i in items])
+        for item in items:
+            if len(cases) >= limit:
+                break
+            case_id = f"{'/'.join(item['repository_url'].split('/')[-2:])}#{item['number']}"
+            repo = case_id.split("#")[0]
+            if exclude_ids and case_id in exclude_ids:
+                continue
+            if seen_repos.get(repo, 0) >= 2:  # keep the set diverse
+                continue
+            stars = gh.repo_stars(repo) if min_stars else None
+            if min_stars and (stars is None or stars < min_stars):
+                continue  # toy repos would make the numbers meaningless
+            try:
+                case, why = build_case(gh, item, language)
+            except httpx.HTTPStatusError as e:
+                if "rate limit" in str(e):
+                    log(f"stopping: {e}")
+                    return cases
+                case, why = None, f"API error {e.response.status_code}"
+            log(f"{'+' if case else '-'} {case_id}: {why}")
+            if case:
+                cases.append(case)
+                seen_repos[repo] = seen_repos.get(repo, 0) + 1
+        page += 1
+    return cases
+
+
+def save_dataset(cases: list[EvalCase], path: Path, append: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a" if append else "w", encoding="utf-8") as f:
+        for c in cases:
+            f.write(json.dumps(asdict(c), ensure_ascii=False) + "\n")
+
+
+def load_dataset(path: Path) -> list[EvalCase]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [EvalCase(**json.loads(line)) for line in lines if line.strip()]
+
+
+# ---------------------------------------------------------------------------------------
+# Running the agent (Claude Code headless, on the user's subscription)
+# ---------------------------------------------------------------------------------------
+
+EVAL_TASK = """\
+You are being evaluated on one GitHub issue. Write a starter brief for it with the FirstPR tools.
+
+Repository: {repo}
+Issue #{number}: {title}
+
+Issue text:
+<issue>
+{body}
+</issue>
+
+The repository is pinned to the commit the issue was reported against: call `clone_repo` with \
+"{repo}". Then use `list_files`, `search_code` and `read_file` to find the code that would have to \
+change to resolve the issue, and call `submit_brief` exactly once. In `relevant_files`, list the \
+source files a contributor would most likely edit, most likely first (at most 5, repo-relative \
+paths, no line numbers). Don't list test or doc files unless the fix is only in them. Searching \
+for other issues and reading the issue thread are not available in this evaluation.
+"""
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def _claude_exe() -> str:
+    local = Path.home() / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude")
+    return str(local) if local.exists() else "claude"
+
+
+def _clean_env() -> dict[str, str]:
+    """Environment for a child `claude`: drop CLAUDE* so it doesn't attach to a parent session,
+    and placeholder keys (`sk-ant-...`) so it uses the subscription login instead of a fake key."""
+    return {
+        k: v for k, v in os.environ.items()
+        if not k.upper().startswith("CLAUDE")
+        and not (k.upper().startswith("ANTHROPIC_") and v.strip().endswith("..."))
+    }
+
+
+def case_dir_name(case: EvalCase) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", case.id)
+
+
+def run_case(
+    case: EvalCase,
+    run_dir: Path,
+    sandbox: bool = False,
+    timeout_s: int = 900,
+    runner: Runner | None = None,
+    model: str | None = None,
+) -> dict:
+    """Run the agent on one case. Writes mcp.json, claude.json and briefs/ in the case folder."""
+    runner = runner or subprocess.run
+    # Absolute: claude runs with cwd=cdir, so a relative --mcp-config path would be doubled.
+    cdir = run_dir.resolve() / case_dir_name(case)
+    cdir.mkdir(parents=True, exist_ok=True)
+    mcp_cfg = {
+        "mcpServers": {
+            "firstpr": {
+                "type": "stdio",
+                "command": sys.executable,
+                "args": ["-m", "firstpr", "mcp", "--eval-pin", f"{case.repo}@{case.base_sha}",
+                         "--workspace", str(Path.home() / ".firstpr" / "eval" / case.base_sha[:12]),
+                         "--out", str(cdir / "briefs")] + ([] if sandbox else ["--no-sandbox"]),
+            }
+        }
+    }
+    (cdir / "mcp.json").write_text(json.dumps(mcp_cfg, indent=2), encoding="utf-8")
+    prompt = EVAL_TASK.format(repo=case.repo, number=case.issue_number, title=case.title,
+                              body=case.body.strip()[:6000] or "(no description)")
+    cmd = [
+        _claude_exe(), "-p", prompt,
+        "--output-format", "json",
+        "--mcp-config", str(cdir / "mcp.json"), "--strict-mcp-config",
+        "--tools", "",  # no built-in tools: no web, no shell, only FirstPR's
+        "--allowedTools", "mcp__firstpr",
+        "--no-session-persistence",
+    ] + (["--model", model] if model else [])
+    start = time.monotonic()
+    meta: dict = {"case": case.id}
+    try:
+        proc = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                      timeout=timeout_s, env=_clean_env(), cwd=str(cdir))
+        (cdir / "claude.json").write_text(proc.stdout or "", encoding="utf-8")
+        if proc.stderr:
+            (cdir / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
+        try:
+            out = json.loads(proc.stdout or "{}")
+        except json.JSONDecodeError:
+            out = {}
+        meta.update(
+            exit_code=proc.returncode,
+            is_error=bool(out.get("is_error")) or proc.returncode != 0,
+            num_turns=out.get("num_turns"),
+            cost_usd=out.get("total_cost_usd"),
+            agent_summary=(out.get("result") or "")[:2000],
+        )
+    except subprocess.TimeoutExpired:
+        meta.update(exit_code=None, is_error=True, timed_out=True)
+    meta["duration_s"] = round(time.monotonic() - start, 1)
+    (cdir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
+
+
+def run_eval(
+    cases: list[EvalCase],
+    run_dir: Path,
+    sandbox: bool = False,
+    runner: Runner | None = None,
+    model: str | None = None,
+    log: Callable[[str], None] = print,
+) -> Path:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    save_dataset(cases, run_dir / "cases.jsonl")
+    for i, case in enumerate(cases, 1):
+        if (run_dir / case_dir_name(case) / "meta.json").exists():
+            log(f"[{i}/{len(cases)}] {case.id}: already done, skipping")
+            continue
+        log(f"[{i}/{len(cases)}] {case.id} ...")
+        meta = run_case(case, run_dir, sandbox=sandbox, runner=runner, model=model)
+        status = "error" if meta.get("is_error") else "ok"
+        log(f"    {status} in {meta['duration_s']}s")
+    return run_dir
+
+
+# ---------------------------------------------------------------------------------------
+# Scoring
+# ---------------------------------------------------------------------------------------
+
+def normalize_path(p: str) -> str:
+    """`./src/a.py:12` or `src\\a.py (lines 3-9)` -> `src/a.py` (case-insensitive compare)."""
+    p = p.strip().strip("`'\"").replace("\\", "/")
+    p = re.split(r"[\s(]", p, maxsplit=1)[0]
+    p = re.sub(r"(:\d+(-\d+)?)+$", "", p)
+    p = re.sub(r"^\./", "", p).strip("/")
+    return p.lower()
+
+
+def score_case(case: EvalCase, brief: dict | None) -> dict:
+    gold = {normalize_path(f) for f in case.gold_files}
+    if brief is None:
+        return {"case": case.id, "completed": False, "hit": False, "recall": 0.0,
+                "precision": 0.0, "predicted": [], "gold": sorted(gold)}
+    predicted = [normalize_path(f) for f in brief.get("relevant_files", [])]
+    predicted = list(dict.fromkeys(p for p in predicted if p))
+    pred_set = set(predicted)
+    matched = gold & pred_set
+    return {
+        "case": case.id,
+        "completed": True,
+        "hit": bool(matched),
+        "top1": bool(predicted) and predicted[0] in gold,
+        "recall": len(matched) / len(gold) if gold else 0.0,
+        "precision": len(matched) / len(pred_set) if pred_set else 0.0,
+        "predicted": predicted,
+        "gold": sorted(gold),
+        "verification": brief.get("verification", "read_only"),
+    }
+
+
+def _wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% confidence interval for a proportion; honest error bars for small samples."""
+    if n == 0:
+        return 0.0, 0.0
+    p = k / n
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def score_run(run_dir: Path) -> dict:
+    cases = load_dataset(run_dir / "cases.jsonl")
+    rows = []
+    for case in cases:
+        cdir = run_dir / case_dir_name(case)
+        if not (cdir / "meta.json").exists():
+            continue  # not run yet
+        meta = json.loads((cdir / "meta.json").read_text(encoding="utf-8"))
+        briefs_files = sorted((cdir / "briefs").glob("*/briefs.json"))
+        brief = None
+        if briefs_files:
+            data = json.loads(briefs_files[-1].read_text(encoding="utf-8"))
+            brief = data[0] if data else None
+        row = score_case(case, brief)
+        row.update(duration_s=meta.get("duration_s"), cost_usd=meta.get("cost_usd"),
+                   num_turns=meta.get("num_turns"), error=meta.get("is_error", False))
+        rows.append(row)
+
+    # A run that crashed before the agent could work (bad config, auth, timeout with no brief)
+    # says nothing about the agent: report it, but keep it out of the rates.
+    for r in rows:
+        r["infra_error"] = bool(r["error"]) and not r["completed"]
+    errored = [r for r in rows if r["infra_error"]]
+    scored = [r for r in rows if not r["infra_error"]]
+    n = len(scored)
+    hits = sum(r["hit"] for r in scored)
+    durations = [r["duration_s"] for r in scored if r.get("duration_s") is not None]
+    costs = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
+    rows_for_means = scored
+    summary = {
+        "cases": n,
+        "errored": len(errored),
+        "completed": sum(r["completed"] for r in scored),
+        "file_hit": hits,
+        "file_hit_rate": hits / n if n else 0.0,
+        "file_hit_ci95": _wilson(hits, n),
+        "top1_rate": sum(r.get("top1", False) for r in rows_for_means) / n if n else 0.0,
+        "mean_recall": statistics.mean(r["recall"] for r in rows_for_means) if n else 0.0,
+        "mean_precision": statistics.mean(r["precision"] for r in rows_for_means) if n else 0.0,
+        "median_duration_s": statistics.median(durations) if durations else None,
+        "total_cost_usd": round(sum(costs), 4) if costs else None,
+    }
+    result = {"summary": summary, "cases": rows, "scored_at": datetime.now().isoformat()}
+    (run_dir / "results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    (run_dir / "results.md").write_text(render_markdown(result), encoding="utf-8")
+    return result
+
+
+def render_markdown(result: dict) -> str:
+    s = result["summary"]
+    lo, hi = s["file_hit_ci95"]
+    pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
+    cost = "n/a" if s["total_cost_usd"] is None else f"${s['total_cost_usd']:.2f}"
+    dur = "n/a" if s["median_duration_s"] is None else f"{s['median_duration_s']:.0f}s"
+    lines = [
+        "# FirstPR eval results",
+        "",
+        f"**File hit rate: {pct(s['file_hit_rate'])}** ({s['file_hit']}/{s['cases']} issues; "
+        f"95% CI {pct(lo)}–{pct(hi)}): the brief named at least one file the real fix changed.",
+        "",
+        "| Metric | Value |",
+        "|---|---|",
+        f"| Cases scored | {s['cases']} |",
+        f"| Runs that crashed before the agent worked (not scored) | {s['errored']} |",
+        f"| Briefs submitted | {s['completed']}/{s['cases']} |",
+        f"| First-listed file was right (top-1) | {pct(s['top1_rate'])} |",
+        f"| Mean recall (share of fix files named) | {pct(s['mean_recall'])} |",
+        f"| Mean precision (share of named files in the fix) | {pct(s['mean_precision'])} |",
+        f"| Median time per issue | {dur} |",
+        f"| Total cost reported by Claude Code | {cost} |",
+        "",
+        "| Issue | Hit | Named files | Files the fix changed |",
+        "|---|---|---|---|",
+    ]
+    for r in result["cases"]:
+        if r.get("infra_error"):
+            mark = "⚠️ run error"
+        else:
+            mark = "✅" if r["hit"] else ("❌" if r["completed"] else "❌ no brief")
+        named = ", ".join(f"`{p}`" for p in r["predicted"][:5]) or "—"
+        gold = ", ".join(f"`{p}`" for p in r["gold"])
+        lines.append(f"| {r['case']} | {mark} | {named} | {gold} |")
+    lines += [
+        "",
+        "Method and limits: [docs/design/v3-evals.md]"
+        "(https://github.com/BontoJamesRod/firstpr/blob/main/docs/design/v3-evals.md). "
+        "Small samples have wide intervals; a brief can name a valid alternative file and "
+        "still count as a miss.",
+    ]
+    return "\n".join(lines) + "\n"

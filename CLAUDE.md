@@ -8,6 +8,7 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/github.py`: GitHub REST issue search (`build_query`, `GitHubClient`, `Issue`)
 - `firstpr/workspace.py`: shallow clone and read-only file access, sandboxed to the clone dir
 - `firstpr/mcp_server.py`: the same tools + `find_issues` prompt over MCP (`mcp` 2.x `MCPServer`)
+- `firstpr/evals.py`: `firstpr eval build|run|score` (dataset of fixed issues, `claude -p` runner, scoring)
 - `firstpr/sandbox.py`: Docker sandbox behind `run_command` (only offered when Docker is up; tests fake the docker CLI)
 - `firstpr/cli.py`: `find` (API agent), `search` (no LLM), `mcp` (MCP server), `setup-claude` (.mcp.json)
 - Both backends share `make_tools()`; never define a tool twice. MCP tools must raise MCP's
@@ -20,6 +21,9 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - Unauthenticated core API = 60 requests/hour, shared by read_issue. Never spend it per-repo:
   star lookups use one batched `/search/repositories?q=repo:a repo:b...` (separate search quota)
 - The MCP server process outlives `/clear`, so don't keep per-run counters in it
+- Evals: never let the agent see the fix. Eval mode pins the pre-fix commit, hides
+  `search_issues`/`read_issue`, and `claude -p` runs with `--strict-mcp-config --tools ""`
+- Child `claude` processes must not inherit CLAUDE* env vars, and need absolute paths
 - Windows MAX_PATH: clone to `~/.firstpr/workspaces` and pass `-c core.longpaths=true` to git
 - Claude Code splits MCP prompt args on spaces (quotes ignored): keep prompts to one free-text arg
 

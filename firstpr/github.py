@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -49,6 +50,15 @@ def build_query(
     return " ".join(parts)
 
 
+def _gh_cli_token() -> str:
+    """Token from a logged-in GitHub CLI (`gh auth login`), or "" if gh is missing/logged out."""
+    try:
+        proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=10)
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
 class GitHubClient:
     def __init__(
         self,
@@ -56,9 +66,15 @@ class GitHubClient:
         timeout: float = 20.0,
         transport: httpx.BaseTransport | None = None,  # tests pass httpx.MockTransport
     ):
-        token = (token or os.environ.get("GITHUB_TOKEN") or "").strip()
+        # token=None means "find one": GITHUB_TOKEN, else a logged-in GitHub CLI. "" means none.
+        if token is None:
+            token = os.environ.get("GITHUB_TOKEN") or ""
+            if not token.strip() or token.strip().endswith("..."):
+                token = _gh_cli_token()
+        token = token.strip()
         if token.endswith("..."):  # unfilled placeholder copied from .env.example
             token = ""
+        self.authenticated = bool(token)
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "firstpr-agent",
@@ -92,6 +108,12 @@ class GitHubClient:
                 request=resp.request, response=resp,
             )
         resp.raise_for_status()
+
+    def get_json(self, path: str, params: dict | None = None):
+        """GET an API path and return the decoded JSON (raises with actionable messages)."""
+        resp = self._http.get(path, params=params)
+        self._check(resp)
+        return resp.json()
 
     def fetch_stars(self, repos: list[str]) -> None:
         """Look up star counts for many repos in as few requests as possible (cached).

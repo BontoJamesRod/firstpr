@@ -38,6 +38,17 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 009: Evaluate against real fixes, through Claude Code
+**Decision:** Score briefs against issues that a merged PR already fixed: does the brief name a
+file the fix changed? Run the agent through `claude -p` (headless Claude Code).
+**Why:** The fix is an objective answer key that needs no human labelling, and file targeting is
+the part of a brief a beginner most needs to be right. `claude -p` runs on a Claude
+subscription, so evals need no paid API key.
+**Leak controls:** the clone is pinned to the PR's base commit, issue search and the issue thread
+(which links the fix) are hidden, and Claude Code's own tools (web, shell) are switched off.
+**Trade-offs:** small samples (reported with 95% intervals); only one "right" answer per issue;
+evals spend subscription usage, so they're run on demand, never in CI.
+
 ## 008: Ship the tools as an MCP server, too
 **Decision:** Add `firstpr mcp`, which serves the same six tools and the system prompt over
 the Model Context Protocol, so Claude Code (on a Claude subscription) can run the agent.

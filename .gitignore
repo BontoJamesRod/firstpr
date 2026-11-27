@@ -8,3 +8,6 @@ workspaces/
 briefs/
 *.egg-info/
 .pytest_cache/
+
+# eval run folders hold raw transcripts; publish results via docs/eval-results.md
+evals/runs/

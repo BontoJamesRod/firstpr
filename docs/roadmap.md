@@ -51,10 +51,12 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 **Done when:** a stranger can open the link and get a brief without installing anything.
 
 ## v3: evaluation suite
-- [ ] Dataset of 100+ real issues, including some already closed by a merged PR (known answers)
-- [ ] Metrics: verification rate, **file-hit rate** (did the brief name the files the real PR
-      changed?), cost per brief, time per brief
-- [ ] `firstpr eval` command and a results table in the README
+- [x] `firstpr eval build`: closed issues + the merged PR that fixed them ([design](design/v3-evals.md))
+- [x] `firstpr eval run`: agent briefs each issue on the pre-fix commit via Claude Code, with
+      issue search and threads hidden so it can't look the answer up
+- [x] Metrics: **file-hit rate** with a 95% interval, top-1, recall, precision, time, cost
+- [ ] Grow the dataset to 100+ issues (needs a GitHub token: 60 requests/hour without one)
+- [ ] Results table in the README
 
 **Done when:** the README shows real numbers, e.g. "names the right file in 72% of issues".
 
