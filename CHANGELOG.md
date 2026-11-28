@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- Web app: all runs share one GitHub client with a 10-minute issue-search cache (and its star
+  lookups), so visitors don't each spend GitHub's rate limit; `firstpr web` warns at startup
+  when there's no `GITHUB_TOKEN`
 - **Memory learns from feedback:** a new issue from a repo where you marked issues before shows
   `repo memory: you took 1 issue(s) here before (familiar codebase); you rejected 2 ...`, and the
   agent favors repos you worked in and steers away from ones you rejected

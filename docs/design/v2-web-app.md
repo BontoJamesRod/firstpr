@@ -44,6 +44,9 @@ sequenceDiagram
 - **Streaming:** Server-Sent Events, not WebSockets. Progress only flows one way, SSE works
   through every proxy, and the browser's `EventSource` reconnects on its own. Events carry an
   `id`, so a reconnect resumes where it stopped (`Last-Event-ID`) instead of replaying.
+- **GitHub quota:** without a token GitHub allows 60 core requests/hour for the whole server.
+  All runs share one `GitHubClient` with a 10-minute issue-search cache and a shared star-count
+  cache, and `firstpr web` warns at startup when no token is set.
 - **State:** a dict of runs in memory. Each run keeps its event list, so a page refresh can
   replay it. Finished runs are kept for an hour, then dropped.
 

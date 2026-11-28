@@ -498,3 +498,31 @@ def test_find_saves_briefs_even_when_the_run_crashes(monkeypatch, tmp_path, caps
     files = list((tmp_path / "out").rglob("*.md"))
     assert len(files) == 1 and "✅" in files[0].read_text(encoding="utf-8")
     assert "1 brief(s) written" in err.out
+
+
+def test_search_cache_shares_results_until_ttl(monkeypatch):
+    import httpx
+
+    from firstpr import github
+    from firstpr.github import GitHubClient
+
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        return httpx.Response(200, json={"items": []})
+
+    clock = [1000.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler), cache_ttl=600)
+    gh.search_issues("q", limit=5)
+    gh.search_issues("q", limit=5)
+    gh.search_issues("other", limit=5)
+    assert calls == ["/search/issues", "/search/issues"]  # repeat of "q" served from cache
+    clock[0] += 601
+    gh.search_issues("q", limit=5)
+    assert len(calls) == 3  # expired
+    uncached = GitHubClient(token="", transport=httpx.MockTransport(handler))
+    uncached.search_issues("q", limit=5)
+    uncached.search_issues("q", limit=5)
+    assert len(calls) == 5  # cache is off by default (CLI runs want fresh results)

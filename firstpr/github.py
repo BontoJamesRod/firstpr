@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -65,7 +67,11 @@ class GitHubClient:
         token: str | None = None,
         timeout: float = 20.0,
         transport: httpx.BaseTransport | None = None,  # tests pass httpx.MockTransport
+        cache_ttl: float = 0,
     ):
+        """`cache_ttl` > 0 caches issue-search results for that many seconds. The web app
+        shares one client across visitors with a cache, so repeated searches don't each spend
+        GitHub's rate limit."""
         # token=None means "find one": GITHUB_TOKEN, else a logged-in GitHub CLI. "" means none.
         if token is None:
             token = os.environ.get("GITHUB_TOKEN") or ""
@@ -86,6 +92,9 @@ class GitHubClient:
             base_url=API, headers=headers, timeout=timeout, transport=transport
         )
         self._stars: dict[str, int | None] = {}
+        self.cache_ttl = cache_ttl
+        self._search_cache: dict[tuple, tuple[float, list[dict]]] = {}
+        self._cache_lock = threading.Lock()
 
     @staticmethod
     def _check(resp: httpx.Response) -> None:
@@ -161,12 +170,7 @@ class GitHubClient:
         """
         # Over-fetch when filtering, since some results will be dropped.
         per_page = min(limit * 3 if min_stars else limit, 50)
-        resp = self._http.get(
-            "/search/issues",
-            params={"q": query, "per_page": per_page, "sort": "updated"},
-        )
-        self._check(resp)
-        issues = [parse_issue(item) for item in resp.json().get("items", [])]
+        issues = [parse_issue(item) for item in self._search_items(query, per_page)]
         if not min_stars:
             return issues[:limit]
         self.fetch_stars([i.repo for i in issues])
@@ -178,6 +182,28 @@ class GitHubClient:
             if len(kept) >= limit:
                 break
         return kept
+
+    def _search_items(self, query: str, per_page: int) -> list[dict]:
+        key = (query, per_page)
+        if self.cache_ttl > 0:
+            with self._cache_lock:
+                hit = self._search_cache.get(key)
+                if hit and time.monotonic() - hit[0] < self.cache_ttl:
+                    return hit[1]
+        resp = self._http.get(
+            "/search/issues",
+            params={"q": query, "per_page": per_page, "sort": "updated"},
+        )
+        self._check(resp)
+        items = resp.json().get("items", [])
+        if self.cache_ttl > 0:
+            with self._cache_lock:
+                now = time.monotonic()
+                self._search_cache = {
+                    k: v for k, v in self._search_cache.items() if now - v[0] < self.cache_ttl
+                }
+                self._search_cache[key] = (now, items)
+        return items
 
     def get_issue_thread(self, repo: str, number: int, max_comments: int = 30) -> IssueThread:
         """Fetch an issue with its comments and the pull requests that reference it."""

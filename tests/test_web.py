@@ -257,3 +257,20 @@ def test_brief_event_includes_markdown():
     run_id = c.post("/api/runs", json={"profile": "beginner"}).json()["id"]
     wait_done(app, run_id)
     assert '"markdown": "# ' in c.get(f"/api/runs/{run_id}/events").text
+
+
+def test_runs_share_one_cached_github_client(monkeypatch):
+    import firstpr.web as web
+
+    monkeypatch.setattr(web, "GitHubClient", lambda **kw: ("shared-client", kw))
+    seen = []
+
+    def run(**kw):
+        seen.append(kw["github"])
+        return [], "", Usage()
+
+    app = create_app(Settings(runs_per_ip=5), run_fn=run)
+    c = TestClient(app)
+    for _ in range(2):
+        wait_done(app, c.post("/api/runs", json={"profile": "beginner"}).json()["id"])
+    assert seen[0] is seen[1] and seen[0][1] == {"cache_ttl": web.GITHUB_CACHE_SECONDS}

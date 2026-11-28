@@ -491,6 +491,7 @@ def run_agent(
     max_cost_usd: float | None = None,
     should_stop: Callable[[], bool] | None = None,
     on_brief: Callable[[Brief], str | None] | None = None,
+    github: GitHubClient | None = None,
 ) -> tuple[list[Brief], str, Usage]:
     """Run the agent. Returns (briefs, final summary text, token usage).
 
@@ -504,7 +505,7 @@ def run_agent(
     log("🐳 Docker sandbox: on" if sandbox else "📖 Docker sandbox: off (read-only verification)")
     memory = Memory() if use_memory and enabled_by_env() else None
     tools = make_tools(
-        GitHubClient(),
+        github or GitHubClient(),
         Workspace(workspace_dir),
         briefs,
         log,

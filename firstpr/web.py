@@ -11,6 +11,7 @@ import logging
 import os
 import secrets
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -24,10 +25,12 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .agent import PRICE_PER_MTOK, Brief, Usage, run_agent
+from .github import GitHubClient
 
 log = logging.getLogger("firstpr.web")
 STATIC = Path(__file__).parent / "static"
 KEEP_FINISHED_SECONDS = 3600
+GITHUB_CACHE_SECONDS = 600
 # A run nobody is watching is stopped after this long, so a closed tab doesn't keep spending.
 ABANDON_SECONDS = 90
 MAX_ITERATIONS = 30
@@ -100,6 +103,15 @@ class RunManager:
         self._spent = 0.0
         self._per_ip: dict[str, int] = {}
         self._active = 0
+        self._github: GitHubClient | None = None
+
+    @property
+    def github(self) -> GitHubClient:
+        """One client for all runs: visitors share its search cache and star lookups, which
+        matters because GitHub's rate limit is per token (or per server IP without one)."""
+        if self._github is None:
+            self._github = GitHubClient(cache_ttl=GITHUB_CACHE_SECONDS)
+        return self._github
 
     def _roll_day(self) -> None:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -148,6 +160,7 @@ class RunManager:
                 max_cost_usd=self.settings.max_cost_usd,
                 should_stop=run.should_stop,
                 on_brief=lambda b: run.emit("brief", brief_json(b)),
+                github=self.github,
             )
             run.emit(
                 "done",
@@ -281,4 +294,11 @@ def create_app(settings: Settings | None = None, run_fn: Callable = run_agent) -
 def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
     import uvicorn
 
-    uvicorn.run(create_app(), host=host, port=port)
+    app = create_app()
+    if not app.state.manager.github.authenticated:
+        print(
+            "note: no GITHUB_TOKEN. GitHub then allows 60 requests/hour for the whole server, "
+            "shared by every visitor; set one for 5,000/hour.",
+            file=sys.stderr,
+        )
+    uvicorn.run(app, host=host, port=port)
