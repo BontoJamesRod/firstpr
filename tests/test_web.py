@@ -192,3 +192,68 @@ def test_proxy_header_only_trusted_when_enabled():
     )
     assert client_ip(req, trust_proxy=False) == "10.0.0.1"
     assert client_ip(req, trust_proxy=True) == "1.2.3.4"
+
+
+def test_crashed_run_counts_what_it_spent():
+    usage = Usage()
+    usage.input_tokens = 50_000  # $0.20
+
+    def run(**kw):
+        e = RuntimeError("API went away")
+        e.firstpr_usage = usage
+        raise e
+
+    app = create_app(Settings(daily_budget_usd=1.0), run_fn=run)
+    c = TestClient(app)
+    wait_done(app, c.post("/api/runs", json={"profile": "beginner"}).json()["id"])
+    assert c.get("/api/status").json()["budget_left_usd"] == 0.8
+
+
+def test_crash_without_usage_assumes_the_cap():
+    def run(**kw):
+        raise RuntimeError("boom")
+
+    app = create_app(Settings(daily_budget_usd=1.0, max_cost_usd=0.4), run_fn=run)
+    c = TestClient(app)
+    wait_done(app, c.post("/api/runs", json={"profile": "beginner"}).json()["id"])
+    assert c.get("/api/status").json()["budget_left_usd"] == 0.6
+
+
+def test_abandoned_run_is_stopped(monkeypatch):
+    import firstpr.web as web
+
+    stopped = []
+
+    def run(**kw):
+        # nobody opened the event stream; pretend the abandon window passed
+        monkeypatch.setattr(web, "ABANDON_SECONDS", -1)
+        stopped.append(kw["should_stop"]())
+        return [], "", Usage()
+
+    app = create_app(Settings(), run_fn=run)
+    c = TestClient(app)
+    run_id = c.post("/api/runs", json={"profile": "beginner"}).json()["id"]
+    wait_done(app, run_id)
+    assert stopped == [True]
+    assert "nobody is watching" in c.get(f"/api/runs/{run_id}/events").text
+
+
+def test_watched_run_is_not_stopped():
+    seen = []
+
+    def run(**kw):
+        seen.append(kw["should_stop"]())
+        return [], "", Usage()
+
+    app = create_app(Settings(), run_fn=run)
+    c = TestClient(app)
+    wait_done(app, c.post("/api/runs", json={"profile": "beginner"}).json()["id"])
+    assert seen == [False]
+
+
+def test_brief_event_includes_markdown():
+    app = create_app(Settings(), run_fn=make_fake_run())
+    c = TestClient(app)
+    run_id = c.post("/api/runs", json={"profile": "beginner"}).json()["id"]
+    wait_done(app, run_id)
+    assert '"markdown": "# ' in c.get(f"/api/runs/{run_id}/events").text

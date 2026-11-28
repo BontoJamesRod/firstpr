@@ -487,6 +487,11 @@ def run_agent(
             if should_stop and should_stop():
                 stopped = "stopped on request"
                 break
+    except Exception as e:
+        # Tokens spent before the failure are still billed; callers that track spend
+        # (the web app's daily budget) read them from here.
+        e.firstpr_usage = usage
+        raise
     finally:
         if sandbox:
             sandbox.close_all()

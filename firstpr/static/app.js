@@ -65,7 +65,32 @@ function renderBrief(b) {
   section(card, "Get it running", list(b.setup_steps, true));
   section(card, "Suggested approach", list(b.suggested_approach, true));
   if (b.open_questions && b.open_questions.length) section(card, "Open questions", list(b.open_questions));
+  if (b.markdown) card.append(briefActions(b));
   $("cards").append(card);
+}
+
+function slug(text) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "brief";
+}
+
+function briefActions(b) {
+  const row = el("div", null, "actions");
+  const copy = el("button", "Copy as Markdown", "secondary");
+  copy.type = "button";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(b.markdown);
+      copy.textContent = "Copied ✓";
+    } catch {
+      copy.textContent = "Copy failed: use Download";
+    }
+    setTimeout(() => { copy.textContent = "Copy as Markdown"; }, 2000);
+  });
+  const download = el("a", "Download .md", "button-link");
+  download.href = URL.createObjectURL(new Blob([b.markdown], { type: "text/markdown" }));
+  download.download = `${slug(b.repo + "-" + b.title)}.md`;
+  row.append(copy, download);
+  return row;
 }
 
 function finish() {

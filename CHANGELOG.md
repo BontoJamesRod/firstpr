@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- Web app: a run whose page was closed stops after 90 seconds instead of spending up to its cap;
+  a run that crashes still counts what it spent toward the daily budget (`run_agent` attaches
+  usage to the exception); each brief card has **Copy as Markdown** and **Download .md**
 - **v2: web app.** `firstpr web` serves a page where you type who you are, watch the agent's
   steps stream live (Server-Sent Events), and get brief cards. Built for a public demo: a cost cap
   per run, a daily budget, runs per visitor IP, a concurrency limit, a Stop button, sandbox and

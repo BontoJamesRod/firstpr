@@ -60,6 +60,7 @@ All configurable by environment variable; defaults are for a small public demo.
 | Briefs per run | 1–3 | fixed |
 | Effort | `medium` | `FIRSTPR_WEB_EFFORT` |
 | Turn cap | 30 | fixed |
+| A run with no open event stream for 90 s (tab closed) is stopped | 90 s | fixed |
 | Trust `X-Forwarded-For` for the visitor IP (only behind a proxy you control) | off | `FIRSTPR_WEB_TRUST_PROXY=1` |
 
 The daily budget counts runs still in progress at their cost cap, so a burst of parallel runs

@@ -23,11 +23,13 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .agent import Brief, Usage, run_agent
+from .agent import PRICE_PER_MTOK, Brief, Usage, run_agent
 
 log = logging.getLogger("firstpr.web")
 STATIC = Path(__file__).parent / "static"
 KEEP_FINISHED_SECONDS = 3600
+# A run nobody is watching is stopped after this long, so a closed tab doesn't keep spending.
+ABANDON_SECONDS = 90
 MAX_ITERATIONS = 30
 
 
@@ -73,6 +75,13 @@ class Run:
     finished_at: float | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    last_seen: float = field(default_factory=time.time)  # last time an event stream was open
+
+    def should_stop(self) -> bool:
+        if not self.cancel.is_set() and time.time() - self.last_seen > ABANDON_SECONDS:
+            self.cancel.set()
+            self.emit("log", "⏹ nobody is watching this run any more, so it was stopped")
+        return self.cancel.is_set()
 
     def emit(self, kind: str, data) -> None:
         with self.lock:
@@ -137,7 +146,7 @@ class RunManager:
                 use_sandbox=False,
                 use_memory=False,
                 max_cost_usd=self.settings.max_cost_usd,
-                should_stop=run.cancel.is_set,
+                should_stop=run.should_stop,
                 on_brief=lambda b: run.emit("brief", brief_json(b)),
             )
             run.emit(
@@ -152,6 +161,12 @@ class RunManager:
         except Exception as e:  # report, don't crash the server; details stay in the server log
             log.exception("run failed")
             run.emit("error", _public_error(e))
+            # run_agent attaches what it spent before failing. If that's missing, assume the
+            # worst so failing runs can't overshoot the daily budget.
+            usage = getattr(e, "firstpr_usage", None)
+            if not isinstance(usage, Usage):
+                usage = Usage()
+                usage.input_tokens = int(self.settings.max_cost_usd / PRICE_PER_MTOK[0] * 1e6)
         finally:
             shutil.rmtree(workspace, ignore_errors=True)
             with self._lock:
@@ -171,7 +186,7 @@ class RunManager:
 
 
 def brief_json(b: Brief) -> dict:
-    return asdict(b)
+    return {**asdict(b), "markdown": b.to_markdown()}
 
 
 def _public_error(e: Exception) -> str:
@@ -241,6 +256,7 @@ def create_app(settings: Settings | None = None, run_fn: Callable = run_agent) -
         async def stream():
             i = start
             while True:
+                run.last_seen = time.time()
                 with run.lock:
                     batch = run.events[i:]
                 for ev in batch:

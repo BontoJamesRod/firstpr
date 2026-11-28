@@ -363,3 +363,24 @@ def test_run_agent_should_stop(monkeypatch, tmp_path):
         log=lambda _: None,
     )
     assert len(consumed) == 2 and "stopped on request" in summary
+
+
+def test_run_agent_attaches_usage_to_errors(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from firstpr.agent import run_agent
+
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+
+    def tool_runner(**kwargs):
+        yield from _turns(2)
+        raise RuntimeError("connection dropped")
+
+    client = SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(tool_runner=tool_runner))
+    )
+    with pytest.raises(RuntimeError) as info:
+        run_agent(
+            "x", workspace_dir=str(tmp_path), client=client, use_sandbox=False, log=lambda _: None
+        )
+    assert info.value.firstpr_usage.turns == 2
