@@ -75,7 +75,8 @@ the web demo; then let the eval drive prompt changes instead of intuition. See t
 [roadmap](roadmap.md).
 
 ## Show, don't tell
-- [ ] A GIF of a real run at the top of the README
+- [x] A screenshot of the web app in the README (replaying a real brief)
+- [ ] A GIF of a real live run at the top of the README
 - [x] Real briefs in `docs/examples/` (three, one sandbox-verified)
 - [ ] A live demo link (v2): the app and deploy config are ready; needs a Render account + API key
 - [ ] Pin the repo on your GitHub profile; set the description and topics

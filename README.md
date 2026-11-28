@@ -25,6 +25,10 @@ $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count
 - [pytorch/ignite#3940](docs/examples/pytorch-ignite-3940.md): picks the one unclaimed part of an umbrella bug
 - [selimfirat/pysad#1176](docs/examples/pysad-1176.md): skips already-claimed issues and follows the repo's AI policy
 
+🌐 **Web app** (`firstpr web`), shown replaying the real pytorch/ignite brief above:
+
+<p align="center"><img src="docs/images/web-ui.png" alt="FirstPR web app: a profile form, the agent's live log, and a brief card for pytorch/ignite#3940" width="640"></p>
+
 📊 **Evaluation:** on 23 issues that a merged PR later fixed, given only the issue and the pre-fix code, FirstPR's brief named a file the real fix changed in **23/23** (95% CI 86–100%), and its first-listed file was right in **96%**. Most of these issues already named the file, so a harder set is next. [Results](docs/eval-results.md) · [method](docs/design/v3-evals.md)
 
 📚 **Docs:** [Getting started](docs/getting-started.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [All docs](docs/README.md)
