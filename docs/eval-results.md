@@ -27,6 +27,7 @@ pinned commits:
 | Top-1 | 84% | 84% |
 | Mean recall | 83% | 85% |
 | Mean precision | 56% | 58% |
+| Mean precision, code files only | 58% | 65% |
 | Median time per issue | 55 s | 53 s |
 | Total cost (Claude Code) | $6.58 | $6.74 |
 
@@ -39,7 +40,9 @@ accuracy by 4 points". The tips stay on (`--no-tips` reproduces the baseline).
 asks about; the merged PR instead changed the scripts that file such issues, which is a
 different reasonable fix). `AlphaGBM/skills#24` counts through folder credit: the fix only
 created new files, in the folder the brief named. Precision (58%) is still the weak spot: briefs
-name extra related files.
+name extra related files. Part of that is the scorer, not the agent: the fix files exclude
+tests, docs and changelogs, but plain precision still counts a brief naming `CHANGELOG.md`
+against it. Scored by the same code-files-only rule, precision is 65% (easy set: 64%).
 
 **File hit rate: 96%** (24/25 issues; 95% CI 80%–99%): the brief named at least one file the real fix changed.
 
@@ -55,6 +58,7 @@ None of these issues name the file to change, so every hit came from searching t
 | First-listed file was right (top-1) | 84% |
 | Mean recall (share of fix files named) | 85% |
 | Mean precision (share of named files in the fix) | 58% |
+| Mean precision, code files only (same rule as the fix files) | 65% |
 | Median time per issue | 53s |
 | Total cost reported by Claude Code | $6.74 |
 
@@ -108,6 +112,7 @@ mostly shows the agent read the issue carefully. Kept for reference.
 | First-listed file was right (top-1) | 96% |
 | Mean recall (share of fix files named) | 92% |
 | Mean precision (share of named files in the fix) | 61% |
+| Mean precision, code files only (same rule as the fix files) | 64% |
 | Median time per issue | 51s |
 | Total cost reported by Claude Code | $6.07 |
 

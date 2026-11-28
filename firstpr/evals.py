@@ -446,6 +446,7 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
             "hit": False,
             "recall": 0.0,
             "precision": 0.0,
+            "code_precision": 0.0,
             "predicted": [],
             "gold": sorted(gold),
             "gold_in_issue": named,
@@ -454,6 +455,7 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
     predicted = list(dict.fromkeys(p for p in predicted if p))
     pred_set = set(predicted)
     matched = gold & pred_set
+    code_pred = {p for p in pred_set if is_code_file(p)}
     # Folder credit, only for files the fix created: the brief named a file in that folder.
     new_dirs = {
         p.rsplit("/", 1)[0] if "/" in p else "" for p in map(normalize_path, case.added_files)
@@ -470,6 +472,9 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
         "top1": bool(predicted) and predicted[0] in gold,
         "recall": len(matched) / len(gold) if gold else 0.0,
         "precision": len(matched) / len(pred_set) if pred_set else 0.0,
+        # Gold files exclude tests, docs and changelogs, so only score named code files the
+        # same way (naming the changelog to update isn't a wrong answer).
+        "code_precision": len(matched) / len(code_pred) if code_pred else 0.0,
         "predicted": predicted,
         "gold": sorted(gold),
         "gold_in_issue": named,
@@ -535,6 +540,9 @@ def score_run(run_dir: Path) -> dict:
         "top1_rate": sum(r.get("top1", False) for r in rows_for_means) / n if n else 0.0,
         "mean_recall": statistics.mean(r["recall"] for r in rows_for_means) if n else 0.0,
         "mean_precision": statistics.mean(r["precision"] for r in rows_for_means) if n else 0.0,
+        "mean_code_precision": (
+            statistics.mean(r.get("code_precision", 0.0) for r in rows_for_means) if n else 0.0
+        ),
         # The harder subset: the issue text did not name the file, so the agent had to find it.
         "unnamed_cases": len(unnamed),
         "unnamed_hit": unnamed_hits,
@@ -588,6 +596,8 @@ def render_markdown(result: dict) -> str:
         f"| First-listed file was right (top-1) | {pct(s['top1_rate'])} |",
         f"| Mean recall (share of fix files named) | {pct(s['mean_recall'])} |",
         f"| Mean precision (share of named files in the fix) | {pct(s['mean_precision'])} |",
+        f"| Mean precision, code files only (same rule as the fix files) | "
+        f"{pct(s['mean_code_precision'])} |",
         f"| Median time per issue | {dur} |",
         f"| Total cost reported by Claude Code | {cost} |",
         "",

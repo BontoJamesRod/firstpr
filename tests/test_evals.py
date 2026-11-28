@@ -229,6 +229,8 @@ def test_score_case():
     case = make_case(gold=("src/a.py", "src/b.py"))
     s = score_case(case, {"relevant_files": ["src/a.py:10", "src/c.py"]})
     assert s["hit"] and s["top1"] and s["recall"] == 0.5 and s["precision"] == 0.5
+    docs = score_case(case, {"relevant_files": ["src/a.py", "CHANGELOG.md", "tests/test_a.py"]})
+    assert docs["precision"] == 1 / 3 and docs["code_precision"] == 1.0
     miss = score_case(case, {"relevant_files": ["src/c.py"]})
     assert not miss["hit"] and miss["recall"] == 0
     none = score_case(case, None)

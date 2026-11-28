@@ -62,6 +62,7 @@ Per case, comparing brief `relevant_files` with `gold_files` (paths normalized):
 | **file hit** | at least one gold file is among the brief's files (the headline number) |
 | recall | share of gold files the brief named |
 | precision | share of the brief's files that are gold files |
+| code precision | the same, counting only the brief's code files (tests, docs and changelogs are excluded by the same `is_code_file` rule as the gold files) |
 | duration, turns, cost | from Claude Code's JSON output |
 
 Results go to `results.json` and a Markdown table, `results.md`, in the run folder.

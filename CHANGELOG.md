@@ -7,6 +7,8 @@
   An A/B run showed `CODE_SEARCH_TIPS` fixed the targeted miss (a feature's registration file)
   with no case getting worse, so the tips stay on; `eval run --no-tips` gives the baseline
 - Eval reports no longer print an empty "harder subset" line when every issue is in it
+- Evals: new "code precision" metric, scoring only the brief's code files by the same rule as
+  the fix files (65% on the hard set, vs 58% plain precision)
 - Web app: all runs share one GitHub client with a 10-minute issue-search cache (and its star
   lookups), so visitors don't each spend GitHub's rate limit; `firstpr web` warns at startup
   when there's no `GITHUB_TOKEN`
