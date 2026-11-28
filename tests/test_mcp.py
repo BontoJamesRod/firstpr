@@ -27,7 +27,7 @@ BRIEF = {
     "difficulty": 2,
     "fit_reason": "f",
     "summary": "s",
-    "relevant_files": ["src/app.py"],
+    "relevant_files": ["app.py"],
     "setup_steps": ["pip install -e ."],
     "suggested_approach": ["edit greet"],
     "open_questions": [],

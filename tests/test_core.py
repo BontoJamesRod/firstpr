@@ -229,7 +229,7 @@ def test_tools_wrap_errors_and_collect_briefs(ws):
     msg = tools["submit_brief"].call(
         {
             "repo": "acme/demo",
-            "issue_url": "u",
+            "issue_url": "https://github.com/acme/demo/issues/1",
             "title": "Fix greet",
             "difficulty": 9,
             "fit_reason": "f",
@@ -384,3 +384,83 @@ def test_run_agent_attaches_usage_to_errors(monkeypatch, tmp_path):
             "x", workspace_dir=str(tmp_path), client=client, use_sandbox=False, log=lambda _: None
         )
     assert info.value.firstpr_usage.turns == 2
+
+
+def _brief_args(**kw):
+    base = {
+        "repo": "acme/demo",
+        "issue_url": "https://github.com/acme/demo/issues/1",
+        "title": "Fix greet",
+        "difficulty": 2,
+        "fit_reason": "f",
+        "summary": "s",
+        "relevant_files": ["src/app.py"],
+        "setup_steps": [],
+        "suggested_approach": [],
+        "open_questions": [],
+    }
+    return {**base, **kw}
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        ["src/app.py"],
+        ["`./src/app.py:1-2`"],
+        ["src/app.py", "tests/test_greet.py (new)"],
+        ["src\\app.py"],
+    ],
+)
+def test_submit_brief_accepts_real_and_new_paths(ws, files):
+    briefs = []
+    tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
+    tools["submit_brief"].call(_brief_args(relevant_files=files))
+    assert len(briefs) == 1
+
+
+@pytest.mark.parametrize(
+    "files", [["src/made_up.py"], ["../../secret.txt"], ["src/app.py", "lib/x.py"]]
+)
+def test_submit_brief_rejects_paths_not_in_clone(ws, files):
+    briefs = []
+    tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
+    with pytest.raises(ToolError, match="don't exist in the clone.*\\(new\\)"):
+        tools["submit_brief"].call(_brief_args(relevant_files=files))
+    assert briefs == []
+
+
+def test_submit_brief_skips_path_check_when_not_cloned(ws):
+    briefs = []
+    tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
+    tools["submit_brief"].call(
+        _brief_args(
+            repo="other/repo",
+            issue_url="https://github.com/other/repo/issues/2",
+            relevant_files=["anything.py"],
+        )
+    )
+    assert len(briefs) == 1
+
+
+@pytest.mark.parametrize(
+    "url, match",
+    [
+        ("u", "GitHub URL"),
+        ("https://github.com/acme/demo/pull/1", "GitHub URL"),
+        ("http://evil.example/github.com/acme/demo/issues/1", "GitHub URL"),
+        ("https://github.com/someone/else/issues/1", "not an issue in acme/demo"),
+    ],
+)
+def test_submit_brief_validates_issue_url(ws, url, match):
+    tools = {t.name: t for t in make_tools(None, ws, [], lambda _: None)}
+    with pytest.raises(ToolError, match=match):
+        tools["submit_brief"].call(_brief_args(issue_url=url))
+
+
+def test_submit_brief_rejects_duplicates(ws):
+    briefs = []
+    tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
+    tools["submit_brief"].call(_brief_args())
+    with pytest.raises(ToolError, match="already has a brief"):
+        tools["submit_brief"].call(_brief_args(issue_url="https://github.com/Acme/Demo/issues/1"))
+    assert len(briefs) == 1

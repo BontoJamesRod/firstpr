@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
@@ -165,6 +166,43 @@ class Brief:
         )
 
 
+NEW_FILE_MARK = "(new)"
+
+
+def _bare_path(entry: str) -> str:
+    """`./src/a.py:12 (new)` -> `src/a.py`: the path part of a relevant_files entry."""
+    p = entry.strip().strip("`'\"").replace("\\", "/")
+    p = re.split(r"[\s(]", p, maxsplit=1)[0]
+    p = re.sub(r"(:\d+(-\d+)?)+$", "", p)
+    return re.sub(r"^\./", "", p).strip("/")
+
+
+def missing_paths(ws: Workspace, repo: str, files: list[str]) -> list[str]:
+    """Entries of relevant_files that don't exist in the clone and aren't marked (new).
+
+    Returns [] when the repo isn't cloned (nothing to check against).
+    """
+    if ws is None:
+        return []
+    try:
+        if not (ws.repo_dir(repo) / ".git").exists():
+            return []
+    except WorkspaceError:
+        return []
+    missing = []
+    for entry in files:
+        if NEW_FILE_MARK in entry.lower():
+            continue
+        path = _bare_path(entry)
+        try:
+            ok = bool(path) and ws._safe_path(repo, path).exists()
+        except WorkspaceError:
+            ok = False
+        if not ok:
+            missing.append(entry)
+    return missing
+
+
 def build_task(profile: str, count: int = 3, language: str = "") -> str:
     """The user message that starts a run (shared by the API agent and the MCP prompt)."""
     return (
@@ -323,7 +361,9 @@ def make_tools(
             difficulty: 1 (trivial) to 5 (hard for a newcomer).
             fit_reason: One or two sentences on why this suits the developer's profile.
             summary: Plain-language explanation of the problem and where it lives in the code.
-            relevant_files: Paths you actually opened that a contributor should start with.
+            relevant_files: Repo-relative paths you actually opened that a contributor should
+                start with. Each must exist in the clone; for a file the fix must create, add
+                " (new)" after the path.
             setup_steps: Commands/steps to install, run, and test the project, from its docs.
             suggested_approach: Ordered steps for a fix. Stay at the level of a hint, not a
                 full patch.
@@ -340,6 +380,26 @@ def make_tools(
             raise ToolError("verification other than read_only needs evidence (commands + output)")
         if verification != "read_only" and sandbox is None:
             raise ToolError("no sandbox ran in this session, so verification must be read_only")
+        issue_id = issue_id_from_url(issue_url)
+        if not issue_id or not issue_url.startswith("https://github.com/"):
+            raise ToolError(
+                f"issue_url must be the issue's GitHub URL, "
+                f"like https://github.com/{repo}/issues/123; got {issue_url!r}"
+            )
+        if issue_id.split("#")[0].lower() != repo.lower():
+            raise ToolError(f"issue_url {issue_url} is not an issue in {repo}")
+        # GitHub owner/repo names are case-insensitive
+        if any((issue_id_from_url(b.issue_url) or "").lower() == issue_id.lower() for b in briefs):
+            raise ToolError(f"{issue_id} already has a brief in this run; pick another issue")
+        missing = missing_paths(ws, repo, relevant_files)
+        if missing:
+            raise ToolError(
+                "these relevant_files don't exist in the clone: "
+                + ", ".join(missing)
+                + ". Fix the paths (check with list_files or search_code), drop files you didn't "
+                f"open, or, for a file the fix must create, add {NEW_FILE_MARK!r} after the path. "
+                "Then call submit_brief again."
+            )
         brief = Brief(
             repo=repo,
             issue_url=issue_url,
@@ -357,7 +417,6 @@ def make_tools(
         briefs.append(brief)
         log(f"✅ brief: {repo} — {title}")
         where = on_brief(brief) if on_brief else None
-        issue_id = issue_id_from_url(issue_url)
         if memory and issue_id:
             with contextlib.suppress(OSError, ValueError):  # memory must never fail a brief
                 memory.record(issue_id, "briefed", where)

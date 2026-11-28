@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+- **Grounded briefs:** `submit_brief` rejects `relevant_files` that don't exist in the clone
+  (unless marked `(new)` for files the fix creates), issue URLs that aren't GitHub issues in the
+  brief's repo, and a second brief for the same issue in one run. The model gets the reason
+  and resubmits
 - **Deploy-ready:** `Dockerfile` (non-root, web extras only) and a `render.yaml` blueprint, so
   the web app goes live with one click plus an API key. Steps in docs/design/v2-web-app.md
 - Web app: a run whose page was closed stops after 90 seconds instead of spending up to its cap;

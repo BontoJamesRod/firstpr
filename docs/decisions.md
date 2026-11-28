@@ -38,6 +38,16 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 012: Check briefs against the clone before accepting them
+**Decision:** `submit_brief` verifies that every `relevant_files` path exists in the cloned repo,
+that `issue_url` is a GitHub issue in the same repo, and that the issue wasn't already briefed.
+Paths for files the fix would create are allowed when marked `(new)`.
+**Why:** "Only cite files you actually opened" was a prompt rule; now it's enforced. A brief
+that sends a beginner to a file that doesn't exist is worse than no brief. Rejections come back
+as `ToolError`, so the model corrects itself instead of the run failing.
+**Trade-off:** one extra turn when the model slips. The eval scorer already strips `(new)` and
+line numbers, so scores are unaffected.
+
 ## 011: Server-Sent Events and in-memory state for the web app
 **Decision:** The web app streams progress over SSE from one process that keeps runs in a dict.
 **Why:** Progress only flows server to browser, SSE passes through every proxy, and
