@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+- Fix: `firstpr find` saves each brief the moment it's submitted (shared `BriefWriter`, as in
+  the MCP server), so a crash or Ctrl+C no longer loses briefs already paid for; it also reports
+  what a failed run spent. Brief files are always written as UTF-8 (Windows' default encoding
+  couldn't save ★ and ✅)
 - **Grounded briefs:** `submit_brief` rejects `relevant_files` that don't exist in the clone
   (unless marked `(new)` for files the fix creates), issue URLs that aren't GitHub issues in the
   brief's repo, and a second brief for the same issue in one run. The model gets the reason

@@ -464,3 +464,37 @@ def test_submit_brief_rejects_duplicates(ws):
     with pytest.raises(ToolError, match="already has a brief"):
         tools["submit_brief"].call(_brief_args(issue_url="https://github.com/Acme/Demo/issues/1"))
     assert len(briefs) == 1
+
+
+def test_find_saves_briefs_even_when_the_run_crashes(monkeypatch, tmp_path, capsys):
+    from firstpr import cli
+    from firstpr.agent import Usage
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+
+    def fake_run_agent(**kw):
+        kw["on_brief"](
+            Brief(
+                repo="acme/demo",
+                issue_url="https://github.com/acme/demo/issues/1",
+                title="Ünïcode ✅ title",
+                difficulty=2,
+                fit_reason="f",
+                summary="s",
+                relevant_files=[],
+                setup_steps=[],
+                suggested_approach=[],
+            )
+        )
+        e = RuntimeError("API connection dropped")
+        e.firstpr_usage = Usage(turns=4)
+        raise e
+
+    monkeypatch.setattr(cli, "run_agent", fake_run_agent)
+    assert cli.main(["find", "--profile", "x", "--out", str(tmp_path / "out")]) == 1
+    err = capsys.readouterr()
+    assert "The run failed: RuntimeError" in err.err and "4 turns" in err.err
+    files = list((tmp_path / "out").rglob("*.md"))
+    assert len(files) == 1 and "✅" in files[0].read_text(encoding="utf-8")
+    assert "1 brief(s) written" in err.out

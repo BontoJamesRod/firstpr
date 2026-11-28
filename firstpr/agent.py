@@ -7,6 +7,8 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
 
 import anthropic
 import httpx
@@ -566,6 +568,32 @@ def run_agent(
         elif final.stop_reason == "tool_use":
             summary += f"\n(stopped after hitting max_iterations={max_iterations})"
     return briefs, summary, usage
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
+
+
+class BriefWriter:
+    """Writes each brief to disk the moment it's submitted (one run folder per server start)."""
+
+    def __init__(self, out_dir: Path | str):
+        self.base = Path(out_dir).resolve()
+        self.run_dir: Path | None = None
+        self.briefs: list[Brief] = []
+
+    def __call__(self, brief: Brief) -> str:
+        if self.run_dir is None:
+            self.run_dir = self.base / datetime.now().strftime("%Y%m%d-%H%M%S")
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+        n = len(list(self.run_dir.glob("*.md"))) + 1
+        path = self.run_dir / f"{n:02d}-{_slug(brief.repo + '-' + brief.title)}.md"
+        path.write_text(brief.to_markdown(), encoding="utf-8")
+        self.briefs.append(brief)
+        (self.run_dir / "briefs.json").write_text(
+            json.dumps([asdict(b) for b in self.briefs], indent=2), encoding="utf-8"
+        )
+        return str(path)
 
 
 def briefs_to_json(briefs: list[Brief]) -> str:

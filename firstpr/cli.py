@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import json
 import os
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -14,12 +13,8 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
-from .agent import briefs_to_json, run_agent
+from .agent import BriefWriter, run_agent
 from .github import GitHubClient, build_query
-
-
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
 
 
 def cmd_find_dry_run(args: argparse.Namespace) -> int:
@@ -63,26 +58,42 @@ def cmd_find(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    briefs, summary, usage = run_agent(
-        profile=args.profile,
-        count=args.count,
-        language=args.language,
-        workspace_dir=args.workspace,
-        max_iterations=args.max_iterations,
-        use_sandbox=not args.no_sandbox,
-        effort=args.effort,
-    )
-    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out.mkdir(parents=True, exist_ok=True)
-    for i, b in enumerate(briefs, 1):
-        (out / f"{i:02d}-{_slug(b.repo + '-' + b.title)}.md").write_text(b.to_markdown())
-    (out / "briefs.json").write_text(briefs_to_json(briefs))
+    writer = BriefWriter(args.out)  # saves each brief the moment it's submitted
+    try:
+        briefs, summary, usage = run_agent(
+            profile=args.profile,
+            count=args.count,
+            language=args.language,
+            workspace_dir=args.workspace,
+            max_iterations=args.max_iterations,
+            use_sandbox=not args.no_sandbox,
+            effort=args.effort,
+            on_brief=writer,
+        )
+    except KeyboardInterrupt:
+        print("\nStopped.", file=sys.stderr)
+        _report_saved(writer)
+        return 130
+    except Exception as e:
+        print(f"\nThe run failed: {type(e).__name__}: {e}", file=sys.stderr)
+        spent = getattr(e, "firstpr_usage", None)
+        if spent is not None:
+            print(f"💰 spent before failing: {spent}", file=sys.stderr)
+        _report_saved(writer)
+        return 1
 
     print("\n" + "=" * 60)
     print(summary or "(no summary)")
     print(f"\n💰 {usage}")
-    print(f"{len(briefs)} brief(s) written to {out}/")
+    _report_saved(writer)
     return 0 if briefs else 1
+
+
+def _report_saved(writer: BriefWriter) -> None:
+    if writer.run_dir is None:
+        print("No briefs were written.")
+    else:
+        print(f"{len(writer.briefs)} brief(s) written to {writer.run_dir}{os.sep}")
 
 
 def cmd_search(args: argparse.Namespace) -> int:
