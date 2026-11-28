@@ -81,6 +81,8 @@ def build_server(
         on_brief=writer,
         sandbox=sandbox,
         memory=None if eval_pin else memory,  # evals must stay independent of past runs
+        # every eval issue has a merged fix by construction; looking it up would leak it
+        check_fixed=not eval_pin,
     )
     if eval_pin:
         tools = [t for t in tools if t.name not in EVAL_HIDDEN_TOOLS]

@@ -248,6 +248,10 @@ class GitHubClient:
             linked_prs=self._linked_prs(repo, number),
         )
 
+    def linked_prs(self, repo: str, number: int) -> list[LinkedPR] | None:
+        """Pull requests that reference an issue (None if GitHub couldn't say)."""
+        return self._linked_prs(repo, number)
+
     def _linked_prs(self, repo: str, number: int) -> list[LinkedPR] | None:
         """PRs that mention the issue (timeline cross-references). None if unavailable."""
         try:
@@ -256,8 +260,13 @@ class GitHubClient:
             )
             if not resp.is_success:
                 return None
+            events = resp.json()
+            if not isinstance(events, list):
+                return None  # not a timeline (proxy page, API change): "unknown", not a crash
             prs: dict[str, LinkedPR] = {}
-            for ev in resp.json():
+            for ev in events:
+                if not isinstance(ev, dict):
+                    continue
                 src = (ev.get("source") or {}).get("issue") or {}
                 if ev.get("event") != "cross-referenced" or "pull_request" not in src:
                     continue

@@ -57,6 +57,8 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 
 **Safety:** every path the agent passes in is checked so it can't leave its clone, including through `../` paths or symlinks. When Docker is running, the agent can also run the project's tests to reproduce the bug, but only inside a throwaway container with no network, no access to your files, and CPU, memory and time limits.
 
+🌍 **Live demo: [firstpr.onrender.com](https://firstpr.onrender.com)**. It runs on a free model (Groq's free tier), so a run takes several minutes and briefs are weaker than with Claude; the first visit after a quiet spell takes about a minute to wake the server.
+
 ## Three ways to run it
 
 - **With Claude Code (no API key):** `firstpr setup-claude`, then run `claude` in the project
@@ -89,7 +91,7 @@ pytest
 - [x] **v0:** search, clone, read code, write structured briefs (CLI)
 - [x] **v1:** a Docker sandbox so the agent can install the project, run its tests and reproduce the bug
 - [x] **v2:** a web app with live progress and cost caps ([design](docs/design/v2-web-app.md))
-- [ ] **v2:** deployed with a public demo link
+- [x] **v2:** deployed with a public demo link ([firstpr.onrender.com](https://firstpr.onrender.com), free tier)
 - [x] **v3:** an evaluation suite ([results](docs/eval-results.md)); growing it to 100+ issues next
 - [x] Memory: skip issues you've already seen, taken or rejected
 - [x] Learn from the briefs you accept or reject (per-repo feedback in search results)

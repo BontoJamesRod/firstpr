@@ -256,6 +256,7 @@ def test_run_agent_on_a_free_provider_submits_a_brief(tmp_path):
         provider="gemini",
         model="gemini-test",
         chat_client=client_for(fake),
+        github=_NoLinks(),  # stay offline: submit_brief would ask GitHub about linked PRs
     )
     assert summary == "Found one issue."
     assert [b.title for b in briefs] == ["Fix the thing"]
@@ -412,3 +413,8 @@ def test_a_cut_off_reply_gets_a_nudge_instead_of_ending_the_run():
     text, _ = run_loop(client_for(fake), "m", "s", "t", [add], Usage())
     assert text == "Final summary."
     assert "cut off" in fake.bodies[1]["messages"][-1]["content"]
+
+
+class _NoLinks:
+    def linked_prs(self, repo, number):
+        return []

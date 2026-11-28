@@ -215,6 +215,29 @@ def missing_paths(ws: Workspace, repo: str, files: list[str]) -> list[str]:
     return missing
 
 
+def merged_prs_not_mentioned(gh: GitHubClient, issue_id: str, text: str) -> list:
+    """Merged PRs that reference the issue but that the brief's text doesn't name.
+
+    Found in a live run: a free model briefed an issue whose fix had been merged two weeks
+    earlier (the maintainers never closed it). Naming the PR shows the model saw it and explains
+    what's left, as for umbrella issues. A GitHub failure returns [] and never blocks a brief.
+    """
+    if gh is None:
+        return []
+    repo, _, number = issue_id.partition("#")
+    try:
+        prs = gh.linked_prs(repo, int(number))
+    except (httpx.HTTPError, ValueError):
+        return []
+    lowered = text.lower()
+
+    def named(url: str) -> bool:
+        num = url.rstrip("/").rsplit("/", 1)[-1]
+        return url.lower() in lowered or re.search(rf"(#|pull/|pr ?)0*{num}\b", lowered) is not None
+
+    return [p for p in prs or [] if p.state == "merged" and not named(p.url)]
+
+
 def build_task(profile: str, count: int = 3, language: str = "") -> str:
     """The user message that starts a run (shared by the API agent and the MCP prompt)."""
     return (
@@ -232,8 +255,12 @@ def make_tools(
     on_brief: Callable[[Brief], str | None] | None = None,
     sandbox: Sandbox | None = None,
     memory: Memory | None = None,
+    check_fixed: bool = True,
 ):
     """Build the agent's tools. They share the GitHub client, workspace and brief list.
+
+    With `check_fixed`, `submit_brief` looks up merged pull requests that reference the issue
+    and won't accept a brief that ignores them (off in eval mode, where it would leak the fix).
 
     With `memory`, search results are annotated with issues handled before, and each submitted
     brief is recorded (see docs/design/memory.md).
@@ -417,6 +444,21 @@ def make_tools(
                 f"open, or, for a file the fix must create, add {NEW_FILE_MARK!r} after the path. "
                 "Then call submit_brief again."
             )
+        if check_fixed:
+            unmentioned = merged_prs_not_mentioned(
+                gh,
+                issue_id,
+                " ".join([summary, fit_reason, *open_questions, *suggested_approach]),
+            )
+            if unmentioned:
+                raise ToolError(
+                    f"{issue_id} is referenced by merged pull request(s): "
+                    + "; ".join(f"{p.url} ({p.title})" for p in unmentioned)
+                    + ". The issue may already be fixed even though it's still open. Check "
+                    "(read_issue, and compare with the current code), then either drop this "
+                    "issue, or, if work really remains (e.g. an umbrella issue with an unclaimed "
+                    "part), name each PR in the summary and say what is still left."
+                )
         brief = Brief(
             repo=repo,
             issue_url=issue_url,

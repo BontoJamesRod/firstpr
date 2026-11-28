@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+- **Already-fixed issues are caught in code:** `submit_brief` looks up merged pull requests that
+  reference the issue and rejects a brief that doesn't name them (the model must drop the issue,
+  or name the PR and say what's left, as for umbrella issues). Found on the live demo: a free
+  model briefed `CurvineIO/curvine#2149`, whose fix (PR #2179) had been merged without closing
+  the issue. Off in eval mode (it would leak the fix); never blocks when GitHub can't answer
+- Fix: an unexpected GitHub timeline response no longer crashes the linked-PR lookup
+- **Live demo:** https://firstpr.onrender.com (Render free plan, Groq free tier)
 - Free providers with tiny limits (Groq's free tier: 8,000 tokens per minute) now work: each
   request is kept under the limit by replacing older tool results with a short note (newest
   kept), capping big results, and reserving a small reply; a "request too large" error trims

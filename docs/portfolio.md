@@ -83,5 +83,5 @@ the web demo; then let the eval drive prompt changes instead of intuition. See t
 - [x] A screenshot of the web app in the README (replaying a real brief)
 - [ ] A GIF of a real live run at the top of the README
 - [x] Real briefs in `docs/examples/` (three, one sandbox-verified)
-- [ ] A live demo link (v2): the app and deploy config are ready; needs a Render account + API key
+- [x] A live demo link (v2): https://firstpr.onrender.com, running at $0 on a free model
 - [ ] Pin the repo on your GitHub profile; set the description and topics

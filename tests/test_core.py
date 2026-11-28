@@ -531,3 +531,57 @@ def test_search_cache_shares_results_until_ttl(monkeypatch):
     uncached.search_issues("q", limit=5)
     uncached.search_issues("q", limit=5)
     assert len(calls) == 5  # cache is off by default (CLI runs want fresh results)
+
+
+class FakeLinkedGitHub:
+    """Only what submit_brief's fixed-issue check needs."""
+
+    def __init__(self, prs):
+        self.prs = prs
+        self.asked: list[tuple[str, int]] = []
+
+    def linked_prs(self, repo, number):
+        self.asked.append((repo, number))
+        return self.prs
+
+
+def _merged(n: int, title: str = "fix it"):
+    from firstpr.github import LinkedPR
+
+    return LinkedPR(f"https://github.com/acme/demo/pull/{n}", title, "someone", "merged")
+
+
+def test_submit_brief_rejects_an_issue_a_merged_pr_already_fixed(ws):
+    """Live-run regression: a brief for an issue whose fix was merged but never closed."""
+    from firstpr.github import LinkedPR
+
+    gh = FakeLinkedGitHub(
+        [_merged(2179, "rewrite README (#1)"), LinkedPR("https://x/pull/5", "wip", "a", "open")]
+    )
+    briefs: list = []
+    tools = {t.name: t for t in make_tools(gh, ws, briefs, lambda _: None)}
+    with pytest.raises(ToolError, match=r"merged pull request.*pull/2179.*may already be fixed"):
+        tools["submit_brief"].call(_brief_args())
+    assert gh.asked == [("acme/demo", 1)] and not briefs
+
+
+@pytest.mark.parametrize(
+    "mention",
+    ["Part 1 was fixed in #2179; the CLI part is left.", "see PR 2179", "after pull/2179"],
+)
+def test_submit_brief_accepts_when_the_merged_pr_is_named(ws, mention):
+    # umbrella issues stay open after one part is merged; naming the PR shows it was seen
+    briefs: list = []
+    tools = {t.name: t for t in make_tools(FakeLinkedGitHub([_merged(2179)]), ws, briefs, print)}
+    tools["submit_brief"].call(_brief_args(summary=mention))
+    assert len(briefs) == 1
+
+
+def test_fixed_check_never_blocks_on_github_trouble_or_in_eval_mode(ws):
+    briefs: list = []
+    tools = {t.name: t for t in make_tools(FakeLinkedGitHub(None), ws, briefs, print)}
+    tools["submit_brief"].call(_brief_args())  # GitHub couldn't say: accept
+    gh = FakeLinkedGitHub([_merged(9)])
+    tools = {t.name: t for t in make_tools(gh, ws, [], print, check_fixed=False)}
+    tools["submit_brief"].call(_brief_args())  # eval mode: never even asks (would leak the fix)
+    assert gh.asked == []

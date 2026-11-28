@@ -47,7 +47,7 @@ Design: [design/v2-web-app.md](design/v2-web-app.md)
 - [x] FastAPI backend that runs the agent and streams progress lines (Server-Sent Events)
 - [x] Simple frontend: a profile form, a live log, brief cards (light and dark, works on phones)
 - [x] Deploy config: `Dockerfile` + Render blueprint (`render.yaml`)
-- [ ] Deployed with a public link: needs a Render account and an API key
+- [x] Deployed with a public link: https://firstpr.onrender.com (Render free plan, Groq free-tier model)
 - [x] Rate limit and a cost cap per visitor, plus a daily budget and a concurrency limit
 
 **Done when:** a stranger can open the link and get a brief without installing anything.
