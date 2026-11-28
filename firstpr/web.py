@@ -216,9 +216,20 @@ def brief_json(b: Brief) -> dict:
 
 def _public_error(e: Exception) -> str:
     name = type(e).__name__
-    if "Authentication" in name or (name == "ProviderError" and "key" in str(e).lower()):
+    kind = getattr(e, "kind", None)  # ProviderError (free-tier providers)
+    if kind is not None:
+        detail = getattr(e, "detail", "")
+        if kind in ("auth", "config"):
+            return "The server's AI API key is missing or invalid."
+        if kind == "rate_limit":
+            return (
+                "The AI service's free tier is rate-limiting this demo. Please try again in a "
+                "minute (or tomorrow, if today's free quota is used up)."
+            )
+        return f"The AI service returned an error: {detail}" if detail else str(e)
+    if "Authentication" in name:
         return "The server's AI API key is missing or invalid."
-    if "RateLimit" in name or (name == "ProviderError" and "rate limit" in str(e)):
+    if "RateLimit" in name:
         return "The AI service is rate-limiting this demo. Please try again shortly."
     return "The run failed unexpectedly. Please try again."
 

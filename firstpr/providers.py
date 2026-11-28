@@ -57,7 +57,26 @@ ALL_PROVIDERS = ("anthropic", *PROVIDERS)
 
 
 class ProviderError(RuntimeError):
-    pass
+    """`kind` is "auth", "rate_limit", "config" or "api"; `detail` is the provider's own message
+    (safe to show: providers don't echo keys back), so the web app can say what really failed."""
+
+    def __init__(self, message: str, kind: str = "config", detail: str = ""):
+        super().__init__(message)
+        self.kind = kind
+        self.detail = detail
+
+
+def _error_detail(r: httpx.Response) -> str:
+    """The human message from an error body. Gemini wraps it in a list: [{"error": {...}}]."""
+    try:
+        data = r.json()
+    except ValueError:
+        return r.text[:300]
+    if isinstance(data, list) and data:
+        data = data[0]
+    err = data.get("error", data) if isinstance(data, dict) else {}
+    msg = err.get("message") if isinstance(err, dict) else None
+    return str(msg or r.text)[:300]
 
 
 def _has_key(env: str) -> bool:
@@ -129,6 +148,28 @@ def tool_schemas(tools) -> list[dict]:
     return out
 
 
+_SCHEMA_EXTRAS = ("additionalProperties", "title", "default", "$schema")
+_SCHEMA_ERROR = re.compile(r"additionalProperties|title|default|\$schema|schema|Unknown name", re.I)
+
+
+def simplify_schema(node):
+    """Drop JSON Schema keywords some providers reject in tool parameters."""
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if k in _SCHEMA_EXTRAS:
+                continue
+            if k == "properties" and isinstance(v, dict):
+                # keys here are parameter names (a parameter may be called "title"), not keywords
+                out[k] = {name: simplify_schema(sub) for name, sub in v.items()}
+            else:
+                out[k] = simplify_schema(v)
+        return out
+    if isinstance(node, list):
+        return [simplify_schema(x) for x in node]
+    return node
+
+
 _SKIP_MODEL = re.compile(
     r"embed|image|imagen|tts|audio|live|vision|veo|aqa|learnlm|gemma|robotics|computer", re.I
 )
@@ -191,19 +232,27 @@ class ChatClient:
                 self.sleep(min(wait, 90))
                 delay = min(delay * 2, 90)
                 continue
-            if r.status_code in (401, 403):
-                raise ProviderError(
-                    f"{self.provider.name} rejected the API key ({r.status_code}). Check "
-                    f"{self.provider.key_env} in .env (a new key is at {self.provider.key_url})."
-                )
-            if r.status_code == 429:
-                raise ProviderError(
-                    f"{self.provider.name} rate limit: still limited after {self.max_retries} "
-                    "retries. Free tiers allow only a few requests per minute and per day; "
-                    "wait and try again, or try another --model."
-                )
             if r.status_code >= 400:
-                raise ProviderError(f"{self.provider.name} error {r.status_code}: {r.text[:500]}")
+                detail = _error_detail(r)
+                name = self.provider.name
+                if r.status_code == 401:
+                    raise ProviderError(
+                        f"{name} rejected the API key (401: {detail}). Check "
+                        f"{self.provider.key_env} (a new key is at {self.provider.key_url}).",
+                        "auth",
+                        detail,
+                    )
+                if r.status_code == 429:
+                    raise ProviderError(
+                        f"{name} rate limit: still limited after {self.max_retries} retries "
+                        f"({detail}). Free tiers allow only a few requests per minute and per "
+                        "day; wait and try again, or try another --model.",
+                        "rate_limit",
+                        detail,
+                    )
+                # 403 is often "this model isn't on your plan", not a bad key, so say what
+                # the provider said instead of guessing.
+                raise ProviderError(f"{name} error {r.status_code}: {detail}", "api", detail)
             return r.json()
         raise AssertionError("unreachable")
 
@@ -262,8 +311,17 @@ def run_loop(
         {"role": "user", "content": task},
     ]
     final_text = ""
+    simplified = False
     for _ in range(max_iterations):
-        data = client.chat(model=model, messages=messages, tools=schemas)
+        try:
+            data = client.chat(model=model, messages=messages, tools=schemas)
+        except ProviderError as e:
+            # Some providers reject parts of standard JSON Schema; retry once without them.
+            if simplified or e.kind != "api" or not _SCHEMA_ERROR.search(e.detail):
+                raise
+            log("⚙️ provider rejected the tool schemas; retrying with simplified ones")
+            schemas, simplified = simplify_schema(schemas), True
+            data = client.chat(model=model, messages=messages, tools=schemas)
         usage.add_openai(data.get("usage") or {})
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}

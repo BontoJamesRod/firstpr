@@ -267,3 +267,51 @@ def test_run_agent_on_a_free_provider_submits_a_brief(tmp_path):
     # the bad call came back with the field to fix, so the model can correct itself
     first_result = fake.bodies[1]["messages"][-1]["content"]
     assert first_result.startswith("Error:") and "difficulty" in first_result
+
+
+def test_errors_carry_the_providers_own_message():
+    body = [
+        {
+            "error": {
+                "code": 403,
+                "message": "Model not available on the free tier",
+                "status": "PERMISSION_DENIED",
+            }
+        }
+    ]
+    fake = FakeProvider([httpx.Response(403, json=body)])
+    with pytest.raises(ProviderError) as info:
+        run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+    assert info.value.kind == "api"  # a 403 isn't assumed to be a bad key
+    assert info.value.detail == "Model not available on the free tier"
+
+
+def test_web_shows_the_real_provider_error():
+    pytest.importorskip("fastapi")
+    from firstpr.web import _public_error
+
+    assert "key is missing" in _public_error(ProviderError("x", "auth", "bad key"))
+    assert "rate-limiting" in _public_error(ProviderError("x", "rate_limit", "quota"))
+    msg = _public_error(ProviderError("x", "api", "Model not available on the free tier"))
+    assert msg == "The AI service returned an error: Model not available on the free tier"
+
+
+def test_rejected_schemas_are_simplified_and_retried_once():
+    bad = {
+        "error": {"message": 'Invalid JSON payload received. Unknown name "additionalProperties"'}
+    }
+    fake = FakeProvider([httpx.Response(400, json=bad), reply("ok")])
+    logs: list[str] = []
+    text, _ = run_loop(client_for(fake), "m", "s", "t", [add], Usage(), log=logs.append)
+    assert text == "ok" and any("simplified" in line for line in logs)
+    params = fake.bodies[1]["tools"][0]["function"]["parameters"]
+    assert "additionalProperties" not in params
+    assert "title" not in params["properties"]["a"]
+    assert set(params["properties"]) == {"a", "b"}
+
+
+def test_simplify_schema_keeps_parameters_named_like_keywords():
+    from firstpr.providers import simplify_schema
+
+    schema = {"title": "X", "properties": {"title": {"type": "string", "title": "Title"}}}
+    assert simplify_schema(schema) == {"properties": {"title": {"type": "string"}}}
