@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import json
 import os
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -14,15 +13,42 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
-from .agent import briefs_to_json, run_agent
+from .agent import BriefWriter, run_agent
 from .github import GitHubClient, build_query
 
 
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
+def cmd_find_dry_run(args: argparse.Namespace) -> int:
+    """Show what a run would start with, and preview candidates, without calling Claude."""
+    from .agent import build_task
+    from .memory import Memory, enabled_by_env
+    from .sandbox import Sandbox
+
+    sandbox_on = not args.no_sandbox and Sandbox.available()
+    print("Dry run: no Claude API calls, no tokens spent.\n")
+    print(f"🐳 Docker sandbox: {'on' if sandbox_on else 'off (read-only verification)'}")
+    if enabled_by_env():
+        print(f"🧠 Memory: on ({len(Memory().all())} remembered issue(s))")
+    else:
+        print("🧠 Memory: off")
+    print(f"\nTask the agent would receive:\n{build_task(args.profile, args.count, args.language)}")
+
+    q = build_query("", args.language or None)
+    print(f"\nStarting search (the agent writes its own follow-up queries):\n  {q}\n")
+    try:
+        issues = GitHubClient().search_issues(q, limit=5)
+    except httpx.HTTPError as e:
+        print(f"GitHub search failed: {e}", file=sys.stderr)
+        return 1
+    for issue in issues:
+        print(f"  {issue.repo}#{issue.number}  {issue.title}\n    {issue.url}")
+    if not issues:
+        print("  (no matches)")
+    return 0
 
 
 def cmd_find(args: argparse.Namespace) -> int:
+    if args.dry_run:
+        return cmd_find_dry_run(args)
     key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not key or key.endswith("..."):
         print(
@@ -32,26 +58,42 @@ def cmd_find(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    briefs, summary, usage = run_agent(
-        profile=args.profile,
-        count=args.count,
-        language=args.language,
-        workspace_dir=args.workspace,
-        max_iterations=args.max_iterations,
-        use_sandbox=not args.no_sandbox,
-        effort=args.effort,
-    )
-    out = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out.mkdir(parents=True, exist_ok=True)
-    for i, b in enumerate(briefs, 1):
-        (out / f"{i:02d}-{_slug(b.repo + '-' + b.title)}.md").write_text(b.to_markdown())
-    (out / "briefs.json").write_text(briefs_to_json(briefs))
+    writer = BriefWriter(args.out)  # saves each brief the moment it's submitted
+    try:
+        briefs, summary, usage = run_agent(
+            profile=args.profile,
+            count=args.count,
+            language=args.language,
+            workspace_dir=args.workspace,
+            max_iterations=args.max_iterations,
+            use_sandbox=not args.no_sandbox,
+            effort=args.effort,
+            on_brief=writer,
+        )
+    except KeyboardInterrupt:
+        print("\nStopped.", file=sys.stderr)
+        _report_saved(writer)
+        return 130
+    except Exception as e:
+        print(f"\nThe run failed: {type(e).__name__}: {e}", file=sys.stderr)
+        spent = getattr(e, "firstpr_usage", None)
+        if spent is not None:
+            print(f"💰 spent before failing: {spent}", file=sys.stderr)
+        _report_saved(writer)
+        return 1
 
     print("\n" + "=" * 60)
     print(summary or "(no summary)")
     print(f"\n💰 {usage}")
-    print(f"{len(briefs)} brief(s) written to {out}/")
+    _report_saved(writer)
     return 0 if briefs else 1
+
+
+def _report_saved(writer: BriefWriter) -> None:
+    if writer.run_dir is None:
+        print("No briefs were written.")
+    else:
+        print(f"{len(writer.briefs)} brief(s) written to {writer.run_dir}{os.sep}")
 
 
 def cmd_search(args: argparse.Namespace) -> int:
@@ -136,6 +178,20 @@ def cmd_eval_score(args: argparse.Namespace) -> int:
     run_dir = Path(args.run)
     score_run(run_dir)
     print((run_dir / "results.md").read_text(encoding="utf-8"))
+    return 0
+
+
+def cmd_web(args: argparse.Namespace) -> int:
+    try:
+        from .web import serve
+    except ImportError:
+        print('The web app needs extra packages: pip install -e ".[web]"', file=sys.stderr)
+        return 2
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not key or key.endswith("..."):
+        print("note: ANTHROPIC_API_KEY is not set, so runs will fail.", file=sys.stderr)
+    print(f"FirstPR web app on http://{args.host}:{args.port}  (Ctrl+C to stop)")
+    serve(args.host, args.port)
     return 0
 
 
@@ -227,6 +283,11 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument(
         "--no-sandbox", action="store_true", help="never run project code, even if Docker is up"
     )
+    f.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show the task and preview matching issues without calling Claude (no API key needed)",
+    )
     f.set_defaults(func=cmd_find)
 
     s = sub.add_parser("search", help="search issues without the agent (no API key needed)")
@@ -284,6 +345,11 @@ def main(argv: list[str] | None = None) -> int:
     mf = mes.add_parser("forget", help="remove an issue from memory")
     mf.add_argument("issue", help="owner/name#123 or the issue URL")
     mf.set_defaults(func=cmd_memory)
+
+    w = sub.add_parser("web", help="serve the web app (v2): profile form, live log, brief cards")
+    w.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to accept outside connections")
+    w.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
+    w.set_defaults(func=cmd_web)
 
     sc = sub.add_parser("setup-claude", help="write .mcp.json so Claude Code can use FirstPR")
     sc.add_argument("--dir", default=".", help="project folder (default: current folder)")

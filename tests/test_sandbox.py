@@ -141,7 +141,7 @@ def test_verification_rules(tmp_path):
     ws = _ws_with_clone(tmp_path)
     base = {
         "repo": "acme/demo",
-        "issue_url": "u",
+        "issue_url": "https://github.com/acme/demo/issues/1",
         "title": "t",
         "difficulty": 2,
         "fit_reason": "f",

@@ -10,19 +10,14 @@ Run with `firstpr mcp`. It speaks MCP over stdio, so all logging goes to stderr.
 from __future__ import annotations
 
 import functools
-import json
-import re
 import sys
 from collections.abc import Callable
-from dataclasses import asdict
-from datetime import datetime
-from pathlib import Path
 
 from anthropic.lib.tools import ToolError as AnthropicToolError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 
-from .agent import SYSTEM_PROMPT, Brief, make_tools
+from .agent import SYSTEM_PROMPT, BriefWriter, make_tools
 from .github import GitHubClient
 from .memory import Memory, enabled_by_env
 from .sandbox import Sandbox
@@ -32,32 +27,6 @@ SERVER_INSTRUCTIONS = (
     "FirstPR tools find beginner-friendly GitHub issues and let you verify them against the "
     "real code. Use them via the `find_issues` prompt, or follow this workflow:\n\n" + SYSTEM_PROMPT
 )
-
-
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
-
-
-class BriefWriter:
-    """Writes each brief to disk the moment it's submitted (one run folder per server start)."""
-
-    def __init__(self, out_dir: Path | str):
-        self.base = Path(out_dir).resolve()
-        self.run_dir: Path | None = None
-        self.briefs: list[Brief] = []
-
-    def __call__(self, brief: Brief) -> str:
-        if self.run_dir is None:
-            self.run_dir = self.base / datetime.now().strftime("%Y%m%d-%H%M%S")
-            self.run_dir.mkdir(parents=True, exist_ok=True)
-        n = len(list(self.run_dir.glob("*.md"))) + 1
-        path = self.run_dir / f"{n:02d}-{_slug(brief.repo + '-' + brief.title)}.md"
-        path.write_text(brief.to_markdown(), encoding="utf-8")
-        self.briefs.append(brief)
-        (self.run_dir / "briefs.json").write_text(
-            json.dumps([asdict(b) for b in self.briefs], indent=2), encoding="utf-8"
-        )
-        return str(path)
 
 
 def _mcp_errors(fn: Callable) -> Callable:

@@ -105,3 +105,31 @@ def test_cli_mark_and_list(monkeypatch, tmp_path, capsys):
     assert "a/b#3" in capsys.readouterr().out
     assert main(["memory", "forget", "a/b#3"]) == 0
     assert main(["memory", "mark", "nonsense", "taken"]) == 2
+
+
+def test_repo_summary_counts_decisions():
+    from firstpr.memory import repo_summary
+
+    entries = {
+        "acme/demo#1": {"status": "taken"},
+        "acme/demo#2": {"status": "rejected"},
+        "acme/demo#3": {"status": "rejected"},
+        "acme/demo#4": {"status": "briefed"},  # a brief alone says nothing about preference
+        "acme/demo-two#5": {"status": "rejected"},  # different repo with a shared prefix
+    }
+    assert repo_summary(entries, "Acme/Demo") == (
+        "you took 1 issue(s) here before (familiar codebase); you rejected 2 issue(s) here before"
+    )
+    assert repo_summary(entries, "other/repo") is None
+    assert repo_summary({"acme/demo#4": {"status": "briefed"}}, "acme/demo") is None
+
+
+def test_search_shows_repo_memory_for_new_issues_in_known_repos(mem):
+    mem.record("acme/demo#3", "rejected")
+    mem.record("acme/demo#4", "taken")
+    tools = {t.name: t for t in make_tools(_gh(), None, [], lambda _: None, memory=mem)}
+    out = tools["search_issues"].call({"min_stars": 0})
+    # issue #7 itself is new, so it gets the repo line, not an issue line
+    assert "repo memory: you took 1 issue(s) here before" in out
+    assert "you rejected 1 issue(s) here before" in out
+    assert "handled before" not in out

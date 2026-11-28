@@ -25,6 +25,10 @@ $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count
 - [pytorch/ignite#3940](docs/examples/pytorch-ignite-3940.md): picks the one unclaimed part of an umbrella bug
 - [selimfirat/pysad#1176](docs/examples/pysad-1176.md): skips already-claimed issues and follows the repo's AI policy
 
+🌐 **Web app** (`firstpr web`), shown replaying the real pytorch/ignite brief above:
+
+<p align="center"><img src="docs/images/web-ui.png" alt="FirstPR web app: a profile form, the agent's live log, and a brief card for pytorch/ignite#3940" width="640"></p>
+
 📊 **Evaluation:** on 25 real issues that a merged PR later fixed, where the issue did **not** say which file to change, FirstPR saw only the issue and the pre-fix code and still named a file the real fix changed in **22/25** (88%; 92% counting the folder of newly created files). Its first-listed file was right 84% of the time. [Results and misses](docs/eval-results.md) · [method](docs/design/v3-evals.md)
 
 📚 **Docs:** [Getting started](docs/getting-started.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [All docs](docs/README.md)
@@ -53,13 +57,16 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 
 **Safety:** every path the agent passes in is checked so it can't leave its clone, including through `../` paths or symlinks. When Docker is running, the agent can also run the project's tests to reproduce the bug, but only inside a throwaway container with no network, no access to your files, and CPU, memory and time limits.
 
-## Two ways to run it
+## Three ways to run it
 
 - **With Claude Code (no API key):** `firstpr setup-claude`, then run `claude` in the project
   folder and type `/find-issues beginner who knows Python, 1 issue`. FirstPR is an **MCP server**, so it runs on your
   Claude subscription.
 - **With the Claude API:** `firstpr find --profile "..."`, which runs our own agent loop
-  (pay per token).
+  (pay per token). `--dry-run` previews a run for free.
+- **In the browser:** `firstpr web`, then open http://127.0.0.1:8000. Type who you are, watch the
+  agent work live, and get brief cards. Per-run and daily cost caps make it safe to host publicly;
+  a `Dockerfile` and `render.yaml` make deploying it one click ([design](docs/design/v2-web-app.md#deploying)).
 
 Full steps: [docs/getting-started.md](docs/getting-started.md).
 
@@ -68,21 +75,26 @@ Full steps: [docs/getting-started.md](docs/getting-started.md).
 ```bash
 git clone <this repo> && cd firstpr
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev]"                  # ".[web]" is enough for just the web app
 export ANTHROPIC_API_KEY=sk-ant-...      # required for `find`
 export GITHUB_TOKEN=ghp_...              # optional, raises the search rate limit
 firstpr search docs --language python    # no LLM, checks GitHub access
 firstpr find --profile "beginner, knows JavaScript and React" --language typescript
+firstpr web                              # browser UI on http://127.0.0.1:8000
 pytest
 ```
 
 ## Roadmap
 
 - [x] **v0:** search, clone, read code, write structured briefs (CLI)
-- [ ] **v1:** a Docker sandbox so the agent can install the project, run its tests and reproduce the bug
-- [ ] **v2:** a web app with a public demo link
-- [ ] **v3:** an evaluation suite: verification rate, brief accuracy and cost per brief across 100+ issues
-- [ ] Memory: skip repos and issues you've already seen, and learn from the briefs you accept or reject
+- [x] **v1:** a Docker sandbox so the agent can install the project, run its tests and reproduce the bug
+- [x] **v2:** a web app with live progress and cost caps ([design](docs/design/v2-web-app.md))
+- [ ] **v2:** deployed with a public demo link
+- [x] **v3:** an evaluation suite ([results](docs/eval-results.md)); growing it to 100+ issues next
+- [x] Memory: skip issues you've already seen, taken or rejected
+- [x] Learn from the briefs you accept or reject (per-repo feedback in search results)
+
+Full roadmap: [docs/roadmap.md](docs/roadmap.md).
 
 ## Tech
-Python · Claude API (tool runner, adaptive thinking) · MCP (Model Context Protocol) server · GitHub REST API · git · pytest
+Python · Claude API (tool runner, adaptive thinking) · MCP (Model Context Protocol) server · FastAPI + Server-Sent Events · GitHub REST API · git · pytest

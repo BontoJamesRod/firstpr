@@ -36,6 +36,11 @@ A small local record of issues FirstPR has already handled, so that:
   `memory: already briefed 2 days ago` or `memory: rejected by the user`, and the summary at the
   top says how many results were already known. Results aren't hidden, so the agent can still
   explain what it skipped.
+- **Repo feedback (the learning step):** a new issue from a repo where the user marked issues
+  before gets a line like `repo memory: you took 1 issue(s) here before (familiar codebase); you
+  rejected 2 issue(s) here before`. The system prompt tells the agent to favor repos the user
+  took work in and to prefer other repos over ones they rejected. Plain `briefed` entries don't
+  count: a brief alone says nothing about what the user wanted.
 - CLI: `firstpr memory list`, `firstpr memory mark <owner/name#N> taken|rejected|forget`.
 - Writes are atomic (write to a temp file, then rename), so a crash can't corrupt the file.
 - `FIRSTPR_MEMORY=off` disables it.

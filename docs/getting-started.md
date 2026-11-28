@@ -185,12 +185,27 @@ folder whenever you like.
 | `--max-iterations` | 40 | Hard cap on agent turns, a safety limit on cost |
 | `--workspace` | `~/.firstpr/workspaces` | Where repos get cloned. Kept short on purpose: Windows paths over 260 characters break clones |
 | `--out` | `briefs` | Where briefs get written |
+| `--dry-run` | off | Show the task and preview matching issues, without calling Claude (no API key needed) |
 
 ### `firstpr mcp` and `firstpr setup-claude`
 | Command | Meaning |
 |---|---|
 | `firstpr setup-claude [--dir .]` | Write `.mcp.json` for Claude Code |
 | `firstpr mcp [--workspace W] [--out O]` | Serve the tools over MCP (stdio); `--no-sandbox` hides `run_command`. Claude Code starts this for you, so you rarely run it by hand |
+
+### `firstpr web`, the browser app
+Install the extras once with `pip install -e ".[web]"`, then run `firstpr web` and open
+http://127.0.0.1:8000. It uses the same `ANTHROPIC_API_KEY` as `firstpr find`.
+
+| Flag / variable | Default | Meaning |
+|---|---|---|
+| `--host` / `--port` | `127.0.0.1` / `8000` (or `$PORT`) | Use `--host 0.0.0.0` when hosting |
+| `FIRSTPR_WEB_MAX_COST_USD` | 0.75 | A run stops after the turn that crosses this |
+| `FIRSTPR_WEB_DAILY_BUDGET_USD` | 10 | Total spend per day (UTC) before new runs are refused |
+| `FIRSTPR_WEB_RUNS_PER_IP` | 3 | Runs per visitor per day |
+| `FIRSTPR_WEB_MAX_CONCURRENT` | 2 | Runs at the same time |
+| `FIRSTPR_WEB_EFFORT` | medium | Effort for web runs |
+| `FIRSTPR_WEB_TRUST_PROXY` | off | Set to `1` behind a hosting proxy, so limits apply per real visitor |
 
 ### `firstpr search`, a plain GitHub search with no AI
 | Arg/flag | Default | Meaning |
@@ -231,8 +246,9 @@ firstpr eval score evals/runs/<run>    # re-score a run; writes results.md
 ## Cost and time
 
 One `find --count 3` run usually takes **2–6 minutes** and a few dozen tool calls. Its cost
-depends on how much code the agent reads. Start with `--count 1 --effort medium` while you
-experiment, and check the usage page at console.anthropic.com.
+depends on how much code the agent reads. Prompt caching is on, so later turns re-read the
+conversation at a fraction of the input price. Try `--dry-run` first (free), then start with
+`--count 1 --effort medium` while you experiment, and check the usage page at console.anthropic.com.
 
 ## Troubleshooting
 

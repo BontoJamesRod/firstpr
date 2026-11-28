@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FirstPR</title>
+<meta name="description" content="An AI agent that finds your first open-source contribution and checks it against the real code.">
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #66665f; --line: #e3e2dc;
+    --accent: #2f6f4f; --accent-text: #ffffff; --warn: #a15c00; --err: #b42318;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --panel: #1e1f1c; --text: #ecebe6; --muted: #a3a29b; --line: #34352f;
+      --accent: #6fbf8e; --accent-text: #10130f; --warn: #e3a14a; --err: #f97066;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 40px 16px 80px; }
+  h1 { font-size: 2rem; margin: 0 0 4px; letter-spacing: -0.02em; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 60ch; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  label { display: block; font-weight: 600; font-size: .9rem; margin: 0 0 6px; }
+  textarea, input, select {
+    width: 100%; font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  }
+  textarea { min-height: 76px; resize: vertical; }
+  .row { display: grid; grid-template-columns: 1fr 140px; gap: 12px; margin-top: 14px; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 10px 18px; cursor: pointer;
+           background: var(--accent); color: var(--accent-text); }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .button-link { font-weight: 600; color: var(--accent); text-decoration: none; padding: 10px 4px; }
+  .button-link:hover { text-decoration: underline; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .hint { color: var(--muted); font-size: .85rem; }
+  .msg { margin-top: 12px; font-size: .92rem; }
+  .msg.err { color: var(--err); }
+  h2 { font-size: 1.1rem; margin: 32px 0 10px; }
+  #log { font: 13px/1.6 var(--mono); max-height: 320px; overflow: auto; white-space: pre-wrap;
+         word-break: break-word; margin: 0; }
+  #log:empty::before { content: "Waiting to start…"; color: var(--muted); }
+  .card { margin-top: 14px; }
+  .card h3 { margin: 0 0 4px; font-size: 1.08rem; }
+  .meta { color: var(--muted); font-size: .88rem; display: flex; gap: 10px; flex-wrap: wrap; }
+  .meta a { color: var(--accent); }
+  .badge { font-size: .75rem; font-weight: 700; border-radius: 999px; padding: 1px 9px; border: 1px solid currentColor; }
+  .badge.reproduced, .badge.ran_tests { color: var(--accent); }
+  .badge.read_only { color: var(--warn); }
+  .card h4 { margin: 14px 0 4px; font-size: .9rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .card p { margin: 0; }
+  .card ul, .card ol { margin: 0; padding-left: 22px; }
+  code { font: .9em var(--mono); }
+  .summary { margin-top: 14px; }
+  footer { margin-top: 48px; color: var(--muted); font-size: .85rem; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>FirstPR</h1>
+  <p class="lede">Tell the agent who you are. It searches GitHub for beginner-friendly issues, clones each repo,
+    reads the code the issue is about, and writes a starter brief for the ones that hold up.</p>
+
+  <form id="form" class="panel">
+    <label for="profile">Who are you?</label>
+    <textarea id="profile" maxlength="500" required
+      placeholder="e.g. Student, comfortable with Python, used Flask once, interested in developer tools"></textarea>
+    <div class="row">
+      <div>
+        <label for="language">Language (optional)</label>
+        <input id="language" maxlength="30" placeholder="python, typescript, go…">
+      </div>
+      <div>
+        <label for="count">Briefs</label>
+        <select id="count"><option>1</option><option>2</option><option>3</option></select>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="go" type="submit">Find my first PR</button>
+      <button id="stop" type="button" class="secondary" hidden>Stop</button>
+      <span id="status" class="hint"></span>
+    </div>
+    <div id="msg" class="msg" role="status"></div>
+  </form>
+
+  <section id="progress" hidden>
+    <h2>What the agent is doing</h2>
+    <pre id="log" class="panel" aria-live="polite"></pre>
+    <div id="summary" class="summary"></div>
+  </section>
+
+  <section id="results" hidden>
+    <h2>Your briefs</h2>
+    <div id="cards"></div>
+  </section>
+
+  <footer>A run takes a few minutes. Briefs are AI-written: check them against the issue before you start.
+    · <a href="https://github.com/BontoJamesRod/firstpr">Source on GitHub</a></footer>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

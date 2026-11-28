@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
 
 import anthropic
 import httpx
@@ -13,13 +16,14 @@ from anthropic import beta_tool
 from anthropic.lib.tools import ToolError
 
 from .github import GitHubClient, build_query
-from .memory import Memory, describe, enabled_by_env, issue_id_from_url
+from .memory import Memory, describe, enabled_by_env, issue_id_from_url, repo_summary
 from .sandbox import Sandbox, SandboxError
 from .workspace import Workspace, WorkspaceError
 
 MODEL = "claude-opus-5-5"
-# USD per million tokens for MODEL (input, output, cache read). Used only for the cost estimate.
-PRICE_PER_MTOK = (4.00, 20.00, 0.20)
+# USD per million tokens for MODEL (input, output, cache read, cache write with the 5-minute TTL).
+# Used only for the cost estimate.
+PRICE_PER_MTOK = (4.00, 20.00, 0.20, 5.00)
 
 
 @dataclass
@@ -27,6 +31,7 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     turns: int = 0
 
     def add(self, usage) -> None:
@@ -34,17 +39,22 @@ class Usage:
         self.input_tokens += getattr(usage, "input_tokens", 0) or 0
         self.output_tokens += getattr(usage, "output_tokens", 0) or 0
         self.cache_read_tokens += getattr(usage, "cache_read_input_tokens", 0) or 0
+        self.cache_write_tokens += getattr(usage, "cache_creation_input_tokens", 0) or 0
 
     @property
     def cost_usd(self) -> float:
-        p_in, p_out, p_cache = PRICE_PER_MTOK
+        p_in, p_out, p_read, p_write = PRICE_PER_MTOK
         return (
-            self.input_tokens * p_in + self.output_tokens * p_out + self.cache_read_tokens * p_cache
+            self.input_tokens * p_in
+            + self.output_tokens * p_out
+            + self.cache_read_tokens * p_read
+            + self.cache_write_tokens * p_write
         ) / 1_000_000
 
     def __str__(self) -> str:
         return (
             f"{self.turns} turns · {self.input_tokens:,} in / {self.output_tokens:,} out tokens"
+            f" · {self.cache_read_tokens:,} cached"
             f" · ~${self.cost_usd:.2f} (estimate)"
         )
 
@@ -75,7 +85,9 @@ How to work:
 labels such as "good first issue" or "help wanted", languages) until you have a shortlist of \
 promising, recent, unassigned issues from active-looking repos. Results with a "memory:" line \
 were handled before: skip ones already briefed, taken or rejected unless the developer asked for \
-them by name.
+them by name. A "repo memory:" line shows the developer's past choices in that repo: favor repos \
+where they took work before (they know the codebase), and prefer other repos over ones where \
+they rejected issues, unless nothing better turns up.
 2. Before spending time on the code, call `read_issue` to read the full thread. Someone may \
 already have claimed it ("I'd like to work on this"), a maintainer may have narrowed or rejected \
 it, or an open pull request may already fix it. Drop issues whose work is taken. For umbrella \
@@ -158,6 +170,43 @@ class Brief:
         )
 
 
+NEW_FILE_MARK = "(new)"
+
+
+def _bare_path(entry: str) -> str:
+    """`./src/a.py:12 (new)` -> `src/a.py`: the path part of a relevant_files entry."""
+    p = entry.strip().strip("`'\"").replace("\\", "/")
+    p = re.split(r"[\s(]", p, maxsplit=1)[0]
+    p = re.sub(r"(:\d+(-\d+)?)+$", "", p)
+    return re.sub(r"^\./", "", p).strip("/")
+
+
+def missing_paths(ws: Workspace, repo: str, files: list[str]) -> list[str]:
+    """Entries of relevant_files that don't exist in the clone and aren't marked (new).
+
+    Returns [] when the repo isn't cloned (nothing to check against).
+    """
+    if ws is None:
+        return []
+    try:
+        if not (ws.repo_dir(repo) / ".git").exists():
+            return []
+    except WorkspaceError:
+        return []
+    missing = []
+    for entry in files:
+        if NEW_FILE_MARK in entry.lower():
+            continue
+        path = _bare_path(entry)
+        try:
+            ok = bool(path) and ws._safe_path(repo, path).exists()
+        except WorkspaceError:
+            ok = False
+        if not ok:
+            missing.append(entry)
+    return missing
+
+
 def build_task(profile: str, count: int = 3, language: str = "") -> str:
     """The user message that starts a run (shared by the API agent and the MCP prompt)."""
     return (
@@ -223,11 +272,16 @@ def make_tools(
         blocks, n_known = [], 0
         for issue in issues:
             text = issue.short()
+            notes = []
             entry = known.get(f"{issue.repo}#{issue.number}".lower())
             if entry:
                 n_known += 1
+                notes.append(f"memory: {describe(entry)}")
+            elif repo_note := repo_summary(known, issue.repo):
+                notes.append(f"repo memory: {repo_note}")
+            if notes:
                 head, _, rest = text.partition("\n")
-                text = f"{head}\nmemory: {describe(entry)}\n{rest}"
+                text = "\n".join([head, *notes, rest])
             blocks.append(text)
         note = f"\n{n_known} of these were handled before (see 'memory:' lines)." if n_known else ""
         return f"query: {q}{stars_note}{note}\n\n" + "\n---\n".join(blocks)
@@ -316,7 +370,9 @@ def make_tools(
             difficulty: 1 (trivial) to 5 (hard for a newcomer).
             fit_reason: One or two sentences on why this suits the developer's profile.
             summary: Plain-language explanation of the problem and where it lives in the code.
-            relevant_files: Paths you actually opened that a contributor should start with.
+            relevant_files: Repo-relative paths you actually opened that a contributor should
+                start with. Each must exist in the clone; for a file the fix must create, add
+                " (new)" after the path.
             setup_steps: Commands/steps to install, run, and test the project, from its docs.
             suggested_approach: Ordered steps for a fix. Stay at the level of a hint, not a
                 full patch.
@@ -333,6 +389,26 @@ def make_tools(
             raise ToolError("verification other than read_only needs evidence (commands + output)")
         if verification != "read_only" and sandbox is None:
             raise ToolError("no sandbox ran in this session, so verification must be read_only")
+        issue_id = issue_id_from_url(issue_url)
+        if not issue_id or not issue_url.startswith("https://github.com/"):
+            raise ToolError(
+                f"issue_url must be the issue's GitHub URL, "
+                f"like https://github.com/{repo}/issues/123; got {issue_url!r}"
+            )
+        if issue_id.split("#")[0].lower() != repo.lower():
+            raise ToolError(f"issue_url {issue_url} is not an issue in {repo}")
+        # GitHub owner/repo names are case-insensitive
+        if any((issue_id_from_url(b.issue_url) or "").lower() == issue_id.lower() for b in briefs):
+            raise ToolError(f"{issue_id} already has a brief in this run; pick another issue")
+        missing = missing_paths(ws, repo, relevant_files)
+        if missing:
+            raise ToolError(
+                "these relevant_files don't exist in the clone: "
+                + ", ".join(missing)
+                + ". Fix the paths (check with list_files or search_code), drop files you didn't "
+                f"open, or, for a file the fix must create, add {NEW_FILE_MARK!r} after the path. "
+                "Then call submit_brief again."
+            )
         brief = Brief(
             repo=repo,
             issue_url=issue_url,
@@ -350,7 +426,6 @@ def make_tools(
         briefs.append(brief)
         log(f"✅ brief: {repo} — {title}")
         where = on_brief(brief) if on_brief else None
-        issue_id = issue_id_from_url(issue_url)
         if memory and issue_id:
             with contextlib.suppress(OSError, ValueError):  # memory must never fail a brief
                 memory.record(issue_id, "briefed", where)
@@ -412,15 +487,31 @@ def run_agent(
     log: Callable[[str], None] = print,
     client: anthropic.Anthropic | None = None,
     use_sandbox: bool = True,
+    use_memory: bool = True,
+    max_cost_usd: float | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_brief: Callable[[Brief], str | None] | None = None,
+    github: GitHubClient | None = None,
 ) -> tuple[list[Brief], str, Usage]:
-    """Run the agent. Returns (briefs, final summary text, token usage)."""
+    """Run the agent. Returns (briefs, final summary text, token usage).
+
+    `max_cost_usd` ends the run after the turn that crosses it (the web app's per-visitor cap);
+    `should_stop` is checked after every turn (e.g. the visitor closed the page). Both end the
+    loop between turns, so tool calls already made still finish.
+    """
     client = client or anthropic.Anthropic()
     briefs: list[Brief] = []
     sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
     log("🐳 Docker sandbox: on" if sandbox else "📖 Docker sandbox: off (read-only verification)")
-    memory = Memory() if enabled_by_env() else None
+    memory = Memory() if use_memory and enabled_by_env() else None
     tools = make_tools(
-        GitHubClient(), Workspace(workspace_dir), briefs, log, sandbox=sandbox, memory=memory
+        github or GitHubClient(),
+        Workspace(workspace_dir),
+        briefs,
+        log,
+        on_brief=on_brief,
+        sandbox=sandbox,
+        memory=memory,
     )
 
     task = build_task(profile, count, language)
@@ -428,7 +519,11 @@ def run_agent(
     runner = client.beta.messages.tool_runner(
         model=MODEL,
         max_tokens=16000,
-        system=SYSTEM_PROMPT,
+        # Caching: an explicit breakpoint after the static prefix (tools + system prompt, which
+        # render in that order), plus top-level automatic caching that moves forward with the
+        # conversation, so each turn re-reads earlier turns from cache instead of paying full price.
+        system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+        cache_control={"type": "ephemeral"},
         tools=tools,
         messages=[{"role": "user", "content": task}],
         thinking={"type": "adaptive"},
@@ -441,6 +536,7 @@ def run_agent(
 
     final = None
     usage = Usage()
+    stopped = ""
     try:
         for message in runner:
             final = message
@@ -452,6 +548,19 @@ def run_agent(
                     and message.stop_reason == "tool_use"
                 ):
                     log(f"💭 {block.text.strip()}")
+            if message.stop_reason != "tool_use":
+                continue  # last turn: nothing left to stop
+            if max_cost_usd is not None and usage.cost_usd >= max_cost_usd:
+                stopped = f"stopped at the ${max_cost_usd:.2f} cost cap"
+                break
+            if should_stop and should_stop():
+                stopped = "stopped on request"
+                break
+    except Exception as e:
+        # Tokens spent before the failure are still billed; callers that track spend
+        # (the web app's daily budget) read them from here.
+        e.firstpr_usage = usage
+        raise
     finally:
         if sandbox:
             sandbox.close_all()
@@ -462,9 +571,37 @@ def run_agent(
             summary = "The model declined to continue this run."
         else:
             summary = "\n".join(b.text for b in final.content if b.type == "text").strip()
-        if final.stop_reason == "tool_use":
+        if stopped:
+            summary += f"\n({stopped})"
+        elif final.stop_reason == "tool_use":
             summary += f"\n(stopped after hitting max_iterations={max_iterations})"
     return briefs, summary, usage
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
+
+
+class BriefWriter:
+    """Writes each brief to disk the moment it's submitted (one run folder per server start)."""
+
+    def __init__(self, out_dir: Path | str):
+        self.base = Path(out_dir).resolve()
+        self.run_dir: Path | None = None
+        self.briefs: list[Brief] = []
+
+    def __call__(self, brief: Brief) -> str:
+        if self.run_dir is None:
+            self.run_dir = self.base / datetime.now().strftime("%Y%m%d-%H%M%S")
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+        n = len(list(self.run_dir.glob("*.md"))) + 1
+        path = self.run_dir / f"{n:02d}-{_slug(brief.repo + '-' + brief.title)}.md"
+        path.write_text(brief.to_markdown(), encoding="utf-8")
+        self.briefs.append(brief)
+        (self.run_dir / "briefs.json").write_text(
+            json.dumps([asdict(b) for b in self.briefs], indent=2), encoding="utf-8"
+        )
+        return str(path)
 
 
 def briefs_to_json(briefs: list[Brief]) -> str:

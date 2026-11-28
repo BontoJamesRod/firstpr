@@ -229,7 +229,7 @@ def test_tools_wrap_errors_and_collect_briefs(ws):
     msg = tools["submit_brief"].call(
         {
             "repo": "acme/demo",
-            "issue_url": "u",
+            "issue_url": "https://github.com/acme/demo/issues/1",
             "title": "Fix greet",
             "difficulty": 9,
             "fit_reason": "f",
@@ -242,3 +242,287 @@ def test_tools_wrap_errors_and_collect_briefs(ws):
     )
     assert "Brief #1" in msg and briefs[0].difficulty == 5
     assert "`src/app.py`" in briefs[0].to_markdown()
+
+
+def test_run_agent_enables_prompt_caching(monkeypatch, tmp_path):
+    # The static prefix (tools + system) gets an explicit breakpoint and the conversation tail
+    # uses automatic caching; cache reads and writes both land in the cost estimate.
+    from types import SimpleNamespace
+
+    from firstpr.agent import SYSTEM_PROMPT, run_agent
+
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+    captured = {}
+    final = SimpleNamespace(
+        stop_reason="end_turn",
+        content=[SimpleNamespace(type="text", text="done")],
+        usage=SimpleNamespace(
+            input_tokens=10,
+            output_tokens=5,
+            cache_read_input_tokens=1000,
+            cache_creation_input_tokens=200,
+        ),
+    )
+
+    def tool_runner(**kwargs):
+        captured.update(kwargs)
+        return iter([final])
+
+    client = SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(tool_runner=tool_runner))
+    )
+    briefs, summary, usage = run_agent(
+        "beginner",
+        workspace_dir=str(tmp_path),
+        client=client,
+        use_sandbox=False,
+        log=lambda _: None,
+    )
+    assert summary == "done" and briefs == []
+    assert captured["cache_control"] == {"type": "ephemeral"}
+    assert captured["system"] == [
+        {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
+    ]
+    assert usage.cache_read_tokens == 1000 and usage.cache_write_tokens == 200
+    assert abs(usage.cost_usd - (10 * 4 + 5 * 20 + 1000 * 0.2 + 200 * 5) / 1e6) < 1e-12
+
+
+def test_find_dry_run_needs_no_key(monkeypatch, tmp_path, capsys):
+
+    from firstpr import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+    monkeypatch.setattr("firstpr.sandbox.Sandbox.available", staticmethod(lambda: False))
+    real_client = cli.GitHubClient
+    monkeypatch.setattr(
+        cli, "GitHubClient", lambda: real_client(token="", transport=_fake_github({"a/big": 500}))
+    )
+    assert cli.main(["find", "--profile", "beginner", "--language", "python", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "no tokens spent" in out and "Developer profile: beginner" in out
+    assert "language:python" in out and "a/big#1" in out
+
+
+def _turns(n, stop_reason="tool_use", input_tokens=100_000):
+    from types import SimpleNamespace
+
+    return [
+        SimpleNamespace(
+            stop_reason=stop_reason,
+            content=[SimpleNamespace(type="text", text=f"turn {i}")],
+            usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=0),
+        )
+        for i in range(n)
+    ]
+
+
+def _client_yielding(messages, consumed):
+    from types import SimpleNamespace
+
+    def tool_runner(**kwargs):
+        for m in messages:
+            consumed.append(m)
+            yield m
+
+    return SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(tool_runner=tool_runner)))
+
+
+def test_run_agent_stops_at_cost_cap(monkeypatch, tmp_path):
+    from firstpr.agent import run_agent
+
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+    consumed = []
+    # each turn costs $0.40 (100k input tokens at $4/M); a $1 cap stops after the 3rd turn
+    client = _client_yielding(_turns(10), consumed)
+    _, summary, usage = run_agent(
+        "x",
+        workspace_dir=str(tmp_path),
+        client=client,
+        use_sandbox=False,
+        max_cost_usd=1.0,
+        log=lambda _: None,
+    )
+    assert len(consumed) == 3 and usage.turns == 3
+    assert "$1.00 cost cap" in summary
+
+
+def test_run_agent_should_stop(monkeypatch, tmp_path):
+    from firstpr.agent import run_agent
+
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+    consumed = []
+    client = _client_yielding(_turns(10, input_tokens=1), consumed)
+    _, summary, _ = run_agent(
+        "x",
+        workspace_dir=str(tmp_path),
+        client=client,
+        use_sandbox=False,
+        should_stop=lambda: len(consumed) >= 2,
+        log=lambda _: None,
+    )
+    assert len(consumed) == 2 and "stopped on request" in summary
+
+
+def test_run_agent_attaches_usage_to_errors(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from firstpr.agent import run_agent
+
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+
+    def tool_runner(**kwargs):
+        yield from _turns(2)
+        raise RuntimeError("connection dropped")
+
+    client = SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(tool_runner=tool_runner))
+    )
+    with pytest.raises(RuntimeError) as info:
+        run_agent(
+            "x", workspace_dir=str(tmp_path), client=client, use_sandbox=False, log=lambda _: None
+        )
+    assert info.value.firstpr_usage.turns == 2
+
+
+def _brief_args(**kw):
+    base = {
+        "repo": "acme/demo",
+        "issue_url": "https://github.com/acme/demo/issues/1",
+        "title": "Fix greet",
+        "difficulty": 2,
+        "fit_reason": "f",
+        "summary": "s",
+        "relevant_files": ["src/app.py"],
+        "setup_steps": [],
+        "suggested_approach": [],
+        "open_questions": [],
+    }
+    return {**base, **kw}
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        ["src/app.py"],
+        ["`./src/app.py:1-2`"],
+        ["src/app.py", "tests/test_greet.py (new)"],
+        ["src\\app.py"],
+    ],
+)
+def test_submit_brief_accepts_real_and_new_paths(ws, files):
+    briefs = []
+    tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
+    tools["submit_brief"].call(_brief_args(relevant_files=files))
+    assert len(briefs) == 1
+
+
+@pytest.mark.parametrize(
+    "files", [["src/made_up.py"], ["../../secret.txt"], ["src/app.py", "lib/x.py"]]
+)
+def test_submit_brief_rejects_paths_not_in_clone(ws, files):
+    briefs = []
+    tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
+    with pytest.raises(ToolError, match="don't exist in the clone.*\\(new\\)"):
+        tools["submit_brief"].call(_brief_args(relevant_files=files))
+    assert briefs == []
+
+
+def test_submit_brief_skips_path_check_when_not_cloned(ws):
+    briefs = []
+    tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
+    tools["submit_brief"].call(
+        _brief_args(
+            repo="other/repo",
+            issue_url="https://github.com/other/repo/issues/2",
+            relevant_files=["anything.py"],
+        )
+    )
+    assert len(briefs) == 1
+
+
+@pytest.mark.parametrize(
+    "url, match",
+    [
+        ("u", "GitHub URL"),
+        ("https://github.com/acme/demo/pull/1", "GitHub URL"),
+        ("http://evil.example/github.com/acme/demo/issues/1", "GitHub URL"),
+        ("https://github.com/someone/else/issues/1", "not an issue in acme/demo"),
+    ],
+)
+def test_submit_brief_validates_issue_url(ws, url, match):
+    tools = {t.name: t for t in make_tools(None, ws, [], lambda _: None)}
+    with pytest.raises(ToolError, match=match):
+        tools["submit_brief"].call(_brief_args(issue_url=url))
+
+
+def test_submit_brief_rejects_duplicates(ws):
+    briefs = []
+    tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
+    tools["submit_brief"].call(_brief_args())
+    with pytest.raises(ToolError, match="already has a brief"):
+        tools["submit_brief"].call(_brief_args(issue_url="https://github.com/Acme/Demo/issues/1"))
+    assert len(briefs) == 1
+
+
+def test_find_saves_briefs_even_when_the_run_crashes(monkeypatch, tmp_path, capsys):
+    from firstpr import cli
+    from firstpr.agent import Usage
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+
+    def fake_run_agent(**kw):
+        kw["on_brief"](
+            Brief(
+                repo="acme/demo",
+                issue_url="https://github.com/acme/demo/issues/1",
+                title="Ünïcode ✅ title",
+                difficulty=2,
+                fit_reason="f",
+                summary="s",
+                relevant_files=[],
+                setup_steps=[],
+                suggested_approach=[],
+            )
+        )
+        e = RuntimeError("API connection dropped")
+        e.firstpr_usage = Usage(turns=4)
+        raise e
+
+    monkeypatch.setattr(cli, "run_agent", fake_run_agent)
+    assert cli.main(["find", "--profile", "x", "--out", str(tmp_path / "out")]) == 1
+    err = capsys.readouterr()
+    assert "The run failed: RuntimeError" in err.err and "4 turns" in err.err
+    files = list((tmp_path / "out").rglob("*.md"))
+    assert len(files) == 1 and "✅" in files[0].read_text(encoding="utf-8")
+    assert "1 brief(s) written" in err.out
+
+
+def test_search_cache_shares_results_until_ttl(monkeypatch):
+    import httpx
+
+    from firstpr import github
+    from firstpr.github import GitHubClient
+
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        return httpx.Response(200, json={"items": []})
+
+    clock = [1000.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler), cache_ttl=600)
+    gh.search_issues("q", limit=5)
+    gh.search_issues("q", limit=5)
+    gh.search_issues("other", limit=5)
+    assert calls == ["/search/issues", "/search/issues"]  # repeat of "q" served from cache
+    clock[0] += 601
+    gh.search_issues("q", limit=5)
+    assert len(calls) == 3  # expired
+    uncached = GitHubClient(token="", transport=httpx.MockTransport(handler))
+    uncached.search_issues("q", limit=5)
+    uncached.search_issues("q", limit=5)
+    assert len(calls) == 5  # cache is off by default (CLI runs want fresh results)

@@ -4,6 +4,35 @@
 - Evals: a run stops at the first Claude usage-limit message instead of failing every remaining
   case, and `--resume` re-runs cases that crashed before the agent worked
 - Evals: hard set (25 issues that don't name the file): 22/25 strict, 23/25 with folder credit
+- Web app: all runs share one GitHub client with a 10-minute issue-search cache (and its star
+  lookups), so visitors don't each spend GitHub's rate limit; `firstpr web` warns at startup
+  when there's no `GITHUB_TOKEN`
+- **Memory learns from feedback:** a new issue from a repo where you marked issues before shows
+  `repo memory: you took 1 issue(s) here before (familiar codebase); you rejected 2 ...`, and the
+  agent favors repos you worked in and steers away from ones you rejected
+- Fix: `firstpr find` saves each brief the moment it's submitted (shared `BriefWriter`, as in
+  the MCP server), so a crash or Ctrl+C no longer loses briefs already paid for; it also reports
+  what a failed run spent. Brief files are always written as UTF-8 (Windows' default encoding
+  couldn't save ★ and ✅)
+- **Grounded briefs:** `submit_brief` rejects `relevant_files` that don't exist in the clone
+  (unless marked `(new)` for files the fix creates), issue URLs that aren't GitHub issues in the
+  brief's repo, and a second brief for the same issue in one run. The model gets the reason
+  and resubmits
+- **Deploy-ready:** `Dockerfile` (non-root, web extras only) and a `render.yaml` blueprint, so
+  the web app goes live with one click plus an API key. Steps in docs/design/v2-web-app.md
+- Web app: a run whose page was closed stops after 90 seconds instead of spending up to its cap;
+  a run that crashes still counts what it spent toward the daily budget (`run_agent` attaches
+  usage to the exception); each brief card has **Copy as Markdown** and **Download .md**
+- **v2: web app.** `firstpr web` serves a page where you type who you are, watch the agent's
+  steps stream live (Server-Sent Events), and get brief cards. Built for a public demo: a cost cap
+  per run, a daily budget, runs per visitor IP, a concurrency limit, a Stop button, sandbox and
+  memory off, a temp clone folder per run. Install with `pip install -e ".[web]"`
+- `run_agent` gains `max_cost_usd`, `should_stop`, `on_brief` and `use_memory`
+- **Prompt caching** in `firstpr find`: one cache breakpoint after the tools and system prompt,
+  plus automatic caching of the growing conversation, so each turn re-reads earlier turns at
+  the cache price. The cost line now counts cache reads and writes
+- `firstpr find --dry-run` shows the task, sandbox and memory status, and a preview of matching
+  issues, without calling Claude or needing an API key
 - **Memory:** FirstPR remembers issues it briefed (and ones you mark taken or rejected with
   `firstpr memory mark`), flags them in search results so the agent skips them, and lists them
   with `firstpr memory list`. Off in eval mode; `FIRSTPR_MEMORY=off` disables it

@@ -92,6 +92,8 @@ flowchart TD
 | File | Responsibility | Talks to |
 |---|---|---|
 | `firstpr/cli.py` | Parses arguments, calls `run_agent`, writes the brief files | `agent`, `github` |
+| `firstpr/web.py` | v2 web app: starts runs in threads, streams events over SSE, enforces cost and rate limits | `agent`, browsers |
+| `firstpr/static/` | The web page (`index.html`) and its script (`app.js`) | `web` |
 | `firstpr/agent.py` | System prompt, the tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace`, `sandbox` |
 | `firstpr/mcp_server.py` | Serves the same tools and prompt over MCP; writes briefs as they arrive | `agent`, MCP clients |
 | `firstpr/memory.py` | Remembers briefed / taken / rejected issues; marks them in search results | `~/.firstpr/memory.json` |
@@ -124,7 +126,11 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 | Symlink in a repo points to your files | Symlinks are skipped by `list_files`, and `_safe_path` resolves them | `workspace.py` |
 | Bad repo name injected into `git clone` | `owner/name` regex check; arguments passed as a list, never through a shell | `Workspace.repo_dir`, `clone` |
 | Giant repo or file floods the context | `--depth 1`, blobs over 2 MB skipped, file/list/grep output capped | `workspace.py` |
-| Runaway loop or cost | `max_iterations` (default 40) | `run_agent` |
+| Runaway loop or cost | `max_iterations` (default 40); `max_cost_usd` stops after the turn that crosses it | `run_agent` |
+| Public web demo runs up a bill | Per-run cost cap, daily budget (running jobs count at their cap, crashed jobs count what they spent), runs per IP, concurrency limit, runs stopped 90 s after their page closes | `web.py`, [v2 design](design/v2-web-app.md) |
+| Model output or issue text injects HTML into the page | Rendered with `textContent` only; CSP `default-src 'self'`; issue links only to github.com | `static/app.js`, `web.py` |
+| Brief cites files that don't exist (hallucinated or mistyped paths) | Each `relevant_files` path must exist in the clone or be marked `(new)`; otherwise `submit_brief` returns a `ToolError` and the model fixes it | `missing_paths` in `agent.py` |
+| Brief links a made-up or wrong issue, or repeats one | `issue_url` must be a github.com issue in the brief's repo; one brief per issue per run | `submit_brief` |
 | A tool fails | `ToolError` → returned as `is_error` so the model can recover instead of crashing | `guard()` in `agent.py` |
 | Model refuses a step | Server-side fallback to another model (`fallbacks="default"`) | `run_agent` |
 | Agent runs untrusted code | Only inside a Docker container: repo copied in (no mounts), no network unless `network=true`, all capabilities dropped, CPU/RAM/process limits, per-command kill timeout, self-removing after 30 min | `sandbox.py`, [v1 design](design/v1-docker-sandbox.md) |

@@ -12,7 +12,9 @@ clones the repos, reads the real code to verify each issue, and writes a starter
   results, recorded by submit_brief; off in eval mode and when FIRSTPR_MEMORY=off
 - `firstpr/evals.py`: `firstpr eval build|run|score` (dataset of fixed issues, `claude -p` runner, scoring)
 - `firstpr/sandbox.py`: Docker sandbox behind `run_command` (only offered when Docker is up; tests fake the docker CLI)
-- `firstpr/cli.py`: `find` (API agent), `search` (no LLM), `mcp` (MCP server), `setup-claude` (.mcp.json)
+- `firstpr/web.py` + `firstpr/static/`: v2 web app (`firstpr web`): FastAPI, SSE events, cost and rate
+  limits; calls `run_agent` with sandbox and memory off. Frontend uses `textContent` only (never innerHTML)
+- `firstpr/cli.py`: `find` (API agent, `--dry-run`), `search` (no LLM), `mcp` (MCP server), `web`, `setup-claude` (.mcp.json)
 - Both backends share `make_tools()`; never define a tool twice. MCP tools must raise MCP's
   `ToolError` (the `_mcp_errors` wrapper handles this) or the error text is hidden from the model
 - `.claude/commands/find-issues.md`: `/find-issues <free text>` slash command for Claude Code
@@ -50,6 +52,6 @@ clones the repos, reads the real code to verify each issue, and writes a starter
    the bug. No network inside the container by default, with CPU/memory/time limits. Record whether
    each brief was "verified by running".
 2. GitHub Actions CI running pytest, plus a README badge.
-3. **v2:** web UI (FastAPI + simple frontend, or Streamlit) with a hosted demo.
+3. **v2:** web UI done (`firstpr web`); still needs a hosted deploy (Render/Fly.io + API key secret).
 4. **v3:** eval harness: verification rate, brief accuracy, cost per brief over 100+ issues.
-5. Memory: skip already-seen repos and issues; learn from accepted and rejected briefs.
+5. Memory: done (per-issue skip + per-repo feedback from taken/rejected marks).

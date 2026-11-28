@@ -1,0 +1,18 @@
+# Render blueprint: New + > Blueprint > pick this repo. Render asks for ANTHROPIC_API_KEY.
+services:
+  - type: web
+    name: firstpr
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/status
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false        # secret: entered in the Render dashboard, never committed
+      - key: GITHUB_TOKEN
+        sync: false        # optional: raises GitHub's rate limit
+      - key: FIRSTPR_WEB_TRUST_PROXY
+        value: "1"         # Render's proxy sets X-Forwarded-For; per-visitor limits need it
+      - key: FIRSTPR_WEB_DAILY_BUDGET_USD
+        value: "5"
+      - key: FIRSTPR_WEB_MAX_COST_USD
+        value: "0.75"
