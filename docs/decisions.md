@@ -38,6 +38,20 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 013: A second agent loop for free-tier providers
+**Decision:** Add an OpenAI-compatible loop (`providers.py`, plain httpx) next to the Claude
+tool runner, so `find` and `web` run on Gemini, Groq or OpenRouter keys.
+**Why:** A paid key shouldn't be the price of trying FirstPR or hosting its demo. One protocol
+covers several free tiers, and it reuses the `@beta_tool` objects from `make_tools()` (their
+schema maps directly onto OpenAI functions), so no tool is defined twice.
+**Details that matter:** Gemini attaches thought signatures to tool calls, so assistant messages
+are sent back nearly verbatim; free tiers return 429 often, so requests back off and honor
+`Retry-After`; the Anthropic SDK's `Invalid arguments` error is expanded to name the bad
+fields, because weaker models need that to fix a call. Models are picked from the provider's own
+list rather than hard-coded, since free model names change every few months.
+**Trade-offs:** Claude-only features (adaptive thinking, effort, caching, refusal fallback) don't
+apply there, and briefs are likely weaker; the eval suite can measure by how much.
+
 ## 012: Check briefs against the clone before accepting them
 **Decision:** `submit_brief` verifies that every `relevant_files` path exists in the cloned repo,
 that `issue_url` is a GitHub issue in the same repo, and that the issue wasn't already briefed.

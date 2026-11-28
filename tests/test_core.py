@@ -188,7 +188,8 @@ def test_find_without_key_exits_cleanly(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)  # no .env here
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     assert main(["find", "--profile", "x"]) == 2
-    assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "No API key found" in err and "GEMINI_API_KEY" in err
 
 
 def test_list_read_search(ws):

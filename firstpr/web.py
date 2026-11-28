@@ -51,10 +51,19 @@ class Settings:
     max_concurrent: int = 2
     effort: str = "medium"
     trust_proxy: bool = False
+    # "gemini"/"groq"/"openrouter" run on a free-tier key (providers.py). Their runs cost $0,
+    # so the cost caps don't bind; the provider's own free-tier rate limits do, plus the
+    # per-visitor and concurrency limits here.
+    provider: str = "anthropic"
+    model: str | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
+        from .providers import default_provider
+
         return cls(
+            provider=default_provider(),
+            model=os.environ.get("FIRSTPR_MODEL") or None,
             max_cost_usd=_env_float("FIRSTPR_WEB_MAX_COST_USD", cls.max_cost_usd),
             daily_budget_usd=_env_float("FIRSTPR_WEB_DAILY_BUDGET_USD", cls.daily_budget_usd),
             runs_per_ip=int(_env_float("FIRSTPR_WEB_RUNS_PER_IP", cls.runs_per_ip)),
@@ -161,6 +170,8 @@ class RunManager:
                 should_stop=run.should_stop,
                 on_brief=lambda b: run.emit("brief", brief_json(b)),
                 github=self.github,
+                provider=self.settings.provider,
+                model=self.settings.model,
             )
             run.emit(
                 "done",
@@ -195,6 +206,7 @@ class RunManager:
                 "max_concurrent": self.settings.max_concurrent,
                 "budget_left_usd": round(max(self.settings.daily_budget_usd - self._spent, 0), 2),
                 "max_cost_per_run_usd": self.settings.max_cost_usd,
+                "provider": self.settings.provider,
             }
 
 
@@ -204,9 +216,9 @@ def brief_json(b: Brief) -> dict:
 
 def _public_error(e: Exception) -> str:
     name = type(e).__name__
-    if "Authentication" in name:
-        return "The server's Anthropic API key is missing or invalid."
-    if "RateLimit" in name:
+    if "Authentication" in name or (name == "ProviderError" and "key" in str(e).lower()):
+        return "The server's AI API key is missing or invalid."
+    if "RateLimit" in name or (name == "ProviderError" and "rate limit" in str(e)):
         return "The AI service is rate-limiting this demo. Please try again shortly."
     return "The run failed unexpectedly. Please try again."
 

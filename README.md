@@ -62,8 +62,8 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 - **With Claude Code (no API key):** `firstpr setup-claude`, then run `claude` in the project
   folder and type `/find-issues beginner who knows Python, 1 issue`. FirstPR is an **MCP server**, so it runs on your
   Claude subscription.
-- **With the Claude API:** `firstpr find --profile "..."`, which runs our own agent loop
-  (pay per token). `--dry-run` previews a run for free.
+- **With a free API key:** put a free Gemini or Groq key in `.env`, then
+  `firstpr find --profile "..."` runs our own agent loop on it. A Claude API key (paid) works the same way and gives the best briefs. `--dry-run` previews a run with no key.
 - **In the browser:** `firstpr web`, then open http://127.0.0.1:8000. Type who you are, watch the
   agent work live, and get brief cards. Per-run and daily cost caps make it safe to host publicly;
   a `Dockerfile` and `render.yaml` make deploying it one click ([design](docs/design/v2-web-app.md#deploying)).
@@ -76,7 +76,7 @@ Full steps: [docs/getting-started.md](docs/getting-started.md).
 git clone <this repo> && cd firstpr
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"                  # ".[web]" is enough for just the web app
-export ANTHROPIC_API_KEY=sk-ant-...      # required for `find`
+export GEMINI_API_KEY=AIza...            # free key for `find`/`web` (or ANTHROPIC_API_KEY)
 export GITHUB_TOKEN=ghp_...              # optional, raises the search rate limit
 firstpr search docs --language python    # no LLM, checks GitHub access
 firstpr find --profile "beginner, knows JavaScript and React" --language typescript
@@ -97,4 +97,4 @@ pytest
 Full roadmap: [docs/roadmap.md](docs/roadmap.md).
 
 ## Tech
-Python · Claude API (tool runner, adaptive thinking) · MCP (Model Context Protocol) server · FastAPI + Server-Sent Events · GitHub REST API · git · pytest
+Python · Claude API (tool runner, adaptive thinking) · OpenAI-compatible tool calling (Gemini, Groq) · MCP (Model Context Protocol) server · FastAPI + Server-Sent Events · GitHub REST API · git · pytest

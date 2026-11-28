@@ -1,4 +1,5 @@
-# Render blueprint: New + > Blueprint > pick this repo. Render asks for ANTHROPIC_API_KEY.
+# Render blueprint: New + > Blueprint > pick this repo. Render asks for the keys below:
+# fill in GEMINI_API_KEY (free) or ANTHROPIC_API_KEY (paid), and leave the other empty.
 services:
   - type: web
     name: firstpr
@@ -6,8 +7,10 @@ services:
     plan: free
     healthCheckPath: /api/status
     envVars:
+      - key: GEMINI_API_KEY
+        sync: false        # secret: free key from aistudio.google.com, entered in Render, never committed
       - key: ANTHROPIC_API_KEY
-        sync: false        # secret: entered in the Render dashboard, never committed
+        sync: false        # secret: optional paid alternative (used first when set)
       - key: GITHUB_TOKEN
         sync: false        # optional: raises GitHub's rate limit
       - key: FIRSTPR_WEB_TRUST_PROXY

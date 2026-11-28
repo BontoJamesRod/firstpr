@@ -7,11 +7,11 @@ This guide takes you from a fresh clone to a working agent run.
 FirstPR's tools can be driven by two different "brains". The tools, guardrails and briefs are
 identical either way.
 
-| | **A. Claude Code + MCP** (recommended) | **B. Claude API** |
+| | **A. Claude Code + MCP** (recommended) | **B. An API key** |
 |---|---|---|
-| What runs the loop | Claude Code, connected to `firstpr mcp` | `firstpr find` (our own loop) |
-| What it costs | Nothing extra; uses your Claude subscription | Pay per token (API key + credits) |
-| Good for | Your own use, demos, development | A hosted public app, automation, the eval suite |
+| What runs the loop | Claude Code, connected to `firstpr mcp` | `firstpr find` / `firstpr web` (our own loop) |
+| What it costs | Nothing extra; uses your Claude subscription | **Free** with a Gemini or Groq key (rate-limited), or pay per token with a Claude key |
+| Good for | Your own use, demos, development | A hosted public app, automation |
 
 Steps 1–2 below are the same for both. Then follow **4A** or **3–4 (B)**.
 
@@ -21,7 +21,7 @@ Steps 1–2 below are the same for both. Then follow **4A** or **3–4 (B)**.
 |---|---|---|
 | Python | 3.10+ | everything |
 | Git | any recent | cloning repos (the agent shells out to `git`) |
-| Anthropic API key | — | `firstpr find` (the agent). Get one at https://console.anthropic.com |
+| An API key (option B) | — | `firstpr find` and `firstpr web`. **Free:** Gemini (https://aistudio.google.com/apikey) or Groq (https://console.groq.com/keys). **Paid:** Claude (https://console.anthropic.com) |
 | GitHub token | optional | raises the GitHub search limit from 10 to 30 requests/min |
 | Docker Desktop | — | v1 only (the sandbox that runs project tests) |
 
@@ -113,9 +113,25 @@ Claude Code sessions in this folder pick up `.mcp.json` too.
 
 ## 3. Add your keys (option B only)
 
-Copy `.env.example` to `.env` and paste your key after `ANTHROPIC_API_KEY=`. `.env` is in
-`.gitignore`, so it's never committed. FirstPR loads `.env` automatically from the folder you
-run it in, so that's all you need.
+Copy `.env.example` to `.env` and add **one** key line. `.env` is in `.gitignore`, so it's never
+committed. FirstPR loads `.env` automatically from the folder you run it in, so that's all you
+need.
+
+```
+GEMINI_API_KEY=AIza...        # free: https://aistudio.google.com/apikey
+# or GROQ_API_KEY=gsk_...     # free: https://console.groq.com/keys
+# or ANTHROPIC_API_KEY=sk-ant-...   # paid, best results
+```
+
+No quotes, no spaces around `=`. FirstPR uses whichever key it finds (Claude first if several
+are set); `--provider gemini` or `FIRSTPR_PROVIDER=gemini` picks one explicitly. The model is
+chosen automatically (Gemini: the newest stable "flash" model your key can use); `--model` or
+`FIRSTPR_MODEL` overrides it.
+
+**Free tiers are rate-limited** (a few requests per minute, a daily cap). FirstPR waits and
+retries when it's told to slow down, so a free run is slower; if the daily cap is used up, try
+again tomorrow. Google may use free-tier prompts to improve its models; FirstPR only sends public
+GitHub issues and code. Expect free models to write somewhat weaker briefs than Claude.
 
 Alternatively, set the keys in your terminal (these win over `.env`):
 
@@ -183,6 +199,8 @@ folder whenever you like.
 | `--count` | 3 | How many briefs to produce |
 | `--effort` | high | How hard Claude thinks: `low` / `medium` / `high` / `xhigh` / `max`. Lower is faster and cheaper |
 | `--max-iterations` | 40 | Hard cap on agent turns, a safety limit on cost |
+| `--provider` | from `.env` | `anthropic`, `gemini`, `groq` or `openrouter`. Default: whichever key is set |
+| `--model` | automatic | Model id for the provider, e.g. `gemini-2.5-flash` |
 | `--workspace` | `~/.firstpr/workspaces` | Where repos get cloned. Kept short on purpose: Windows paths over 260 characters break clones |
 | `--out` | `briefs` | Where briefs get written |
 | `--dry-run` | off | Show the task and preview matching issues, without calling Claude (no API key needed) |
@@ -195,7 +213,8 @@ folder whenever you like.
 
 ### `firstpr web`, the browser app
 Install the extras once with `pip install -e ".[web]"`, then run `firstpr web` and open
-http://127.0.0.1:8000. It uses the same `ANTHROPIC_API_KEY` as `firstpr find`.
+http://127.0.0.1:8000. It uses the same key from `.env` as `firstpr find` (a free Gemini key
+works).
 
 | Flag / variable | Default | Meaning |
 |---|---|---|

@@ -1,0 +1,321 @@
+"""Run the FirstPR agent on providers with an OpenAI-compatible API (Gemini, Groq, OpenRouter).
+
+Several of these have a free tier, so FirstPR can run without paying for an API key. This is a
+second agent loop next to the Claude one in agent.py. It drives the *same* tool objects from
+`make_tools()` (their name, docstring and JSON schema map straight onto OpenAI "functions"), so
+tools are never defined twice. See docs/decisions.md (013).
+
+Plain httpx, no extra SDK: the protocol is one POST to /chat/completions per turn.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import httpx
+from anthropic.lib.tools import ToolError
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    base_url: str
+    key_env: str
+    key_url: str
+    # Preferred model; None means "ask the provider which models exist and pick one".
+    default_model: str | None = None
+
+
+PROVIDERS = {
+    "gemini": Provider(
+        "gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "GEMINI_API_KEY",
+        "https://aistudio.google.com/apikey",
+    ),
+    "groq": Provider(
+        "groq",
+        "https://api.groq.com/openai/v1",
+        "GROQ_API_KEY",
+        "https://console.groq.com/keys",
+        "llama-3.3-70b-versatile",
+    ),
+    "openrouter": Provider(
+        "openrouter",
+        "https://openrouter.ai/api/v1",
+        "OPENROUTER_API_KEY",
+        "https://openrouter.ai/keys",
+    ),
+}
+
+ALL_PROVIDERS = ("anthropic", *PROVIDERS)
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+def _has_key(env: str) -> bool:
+    value = os.environ.get(env, "").strip()
+    return bool(value) and not value.endswith("...")
+
+
+def default_provider() -> str:
+    """FIRSTPR_PROVIDER if set, else the first provider whose key is in the environment
+    (Claude first), else "anthropic" (whose missing-key message explains the free options)."""
+    chosen = os.environ.get("FIRSTPR_PROVIDER", "").strip().lower()
+    if chosen:
+        if chosen not in ALL_PROVIDERS:
+            raise ProviderError(
+                f"FIRSTPR_PROVIDER={chosen!r} isn't one of {', '.join(ALL_PROVIDERS)}"
+            )
+        return chosen
+    if _has_key("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    for p in PROVIDERS.values():
+        if _has_key(p.key_env):
+            return p.name
+    return "anthropic"
+
+
+def missing_key_message(provider: str) -> str | None:
+    """None when the provider's key is set, else what to tell the user."""
+    if provider == "anthropic":
+        if _has_key("ANTHROPIC_API_KEY"):
+            return None
+        return (
+            "No API key found. Put one of these in the .env file in the project folder:\n"
+            "  GEMINI_API_KEY=...     free tier, key at https://aistudio.google.com/apikey\n"
+            "  GROQ_API_KEY=...       free tier, key at https://console.groq.com/keys\n"
+            "  ANTHROPIC_API_KEY=...  paid, key at https://console.anthropic.com\n"
+            "(No key at all? Run FirstPR inside Claude Code instead: see docs/getting-started.md)"
+        )
+    p = PROVIDERS[provider]
+    if _has_key(p.key_env):
+        return None
+    return (
+        f"{p.key_env} is not set. Get a free key at {p.key_url} and put this line in the .env "
+        f"file in the project folder:\n  {p.key_env}=your-key"
+    )
+
+
+def provider_key(name: str) -> str:
+    msg = missing_key_message(name)
+    if msg:
+        raise ProviderError(msg)
+    return os.environ[PROVIDERS[name].key_env].strip()
+
+
+def tool_schemas(tools) -> list[dict]:
+    """`@beta_tool` objects -> OpenAI function-calling definitions."""
+    out = []
+    for t in tools:
+        d = t.to_dict()
+        out.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": d["name"],
+                    "description": d.get("description", ""),
+                    "parameters": d["input_schema"],
+                },
+            }
+        )
+    return out
+
+
+_SKIP_MODEL = re.compile(
+    r"embed|image|imagen|tts|audio|live|vision|veo|aqa|learnlm|gemma|robotics|computer", re.I
+)
+
+
+def pick_model(ids: list[str]) -> str | None:
+    """Pick a sensible default from a provider's model list: the newest stable "flash" chat
+    model (fast, and on the free tier), else the newest stable chat model.
+
+    >>> pick_model(["models/gemini-2.0-flash", "models/gemini-2.5-flash", "models/gemini-2.5-pro"])
+    'gemini-2.5-flash'
+    """
+
+    def version(mid: str) -> tuple:
+        return tuple(int(x) for x in re.findall(r"\d+", mid.split("/")[-1])[:2])
+
+    # Gemini lists "models/gemini-2.5-flash" but takes "gemini-2.5-flash"; OpenRouter ids
+    # are "vendor/model" and must keep the vendor.
+    names = [i.removeprefix("models/") for i in ids]
+    chat = [n for n in names if not _SKIP_MODEL.search(n)]
+    stable = [n for n in chat if not re.search(r"preview|exp|latest|\d{3,}", n)] or chat
+    for pool in (
+        [n for n in stable if "flash" in n and "lite" not in n],
+        [n for n in stable if n.endswith(":free")],
+        stable,
+    ):
+        if pool:
+            return max(pool, key=lambda n: (version(n), -len(n)))
+    return None
+
+
+class ChatClient:
+    """Minimal OpenAI-compatible chat client with retries for free-tier rate limits."""
+
+    def __init__(
+        self,
+        provider: str,
+        api_key: str | None = None,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        max_retries: int = 6,
+    ):
+        self.provider = PROVIDERS[provider]
+        key = api_key or provider_key(provider)
+        self.http = httpx.Client(
+            base_url=self.provider.base_url,
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=180,
+            transport=transport,
+        )
+        self.sleep = sleep
+        self.max_retries = max_retries
+
+    def _request(self, method: str, path: str, **kw) -> dict:
+        delay = 5.0
+        for attempt in range(self.max_retries + 1):
+            r = self.http.request(method, path, **kw)
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
+                wait = _retry_after(r) or delay
+                self.sleep(min(wait, 90))
+                delay = min(delay * 2, 90)
+                continue
+            if r.status_code in (401, 403):
+                raise ProviderError(
+                    f"{self.provider.name} rejected the API key ({r.status_code}). Check "
+                    f"{self.provider.key_env} in .env (a new key is at {self.provider.key_url})."
+                )
+            if r.status_code == 429:
+                raise ProviderError(
+                    f"{self.provider.name} rate limit: still limited after {self.max_retries} "
+                    "retries. Free tiers allow only a few requests per minute and per day; "
+                    "wait and try again, or try another --model."
+                )
+            if r.status_code >= 400:
+                raise ProviderError(f"{self.provider.name} error {r.status_code}: {r.text[:500]}")
+            return r.json()
+        raise AssertionError("unreachable")
+
+    def list_models(self) -> list[str]:
+        data = self._request("GET", "/models")
+        return [m.get("id", "") for m in data.get("data", []) if m.get("id")]
+
+    def resolve_model(self, model: str | None) -> str:
+        chosen = model or os.environ.get("FIRSTPR_MODEL") or self.provider.default_model
+        if chosen:
+            return chosen
+        picked = pick_model(self.list_models())
+        if not picked:
+            raise ProviderError(f"couldn't find a chat model on {self.provider.name}; use --model")
+        return picked
+
+    def chat(self, **body) -> dict:
+        return self._request("POST", "/chat/completions", json=body)
+
+
+def _retry_after(r: httpx.Response) -> float | None:
+    try:
+        return float(r.headers.get("retry-after", ""))
+    except ValueError:
+        return None
+
+
+def _clean(msg: dict) -> dict:
+    """The assistant message to send back next turn. Kept nearly verbatim on purpose: Gemini
+    attaches thought signatures to tool calls (`extra_content`) and needs them returned."""
+    keep = {k: v for k, v in msg.items() if v is not None and k not in ("refusal", "annotations")}
+    keep["role"] = "assistant"
+    if "content" not in keep:
+        keep["content"] = ""
+    return keep
+
+
+def run_loop(
+    client: ChatClient,
+    model: str,
+    system: str,
+    task: str,
+    tools,
+    usage,
+    log: Callable[[str], None] = print,
+    max_iterations: int = 40,
+    max_cost_usd: float | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> tuple[str, str]:
+    """The agent loop: call the model, run the tools it asks for, repeat until it stops calling
+    tools. Returns (final text, why it stopped early or "")."""
+    by_name = {t.name: t for t in tools}
+    schemas = tool_schemas(tools)
+    messages: list[dict] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": task},
+    ]
+    final_text = ""
+    for _ in range(max_iterations):
+        data = client.chat(model=model, messages=messages, tools=schemas)
+        usage.add_openai(data.get("usage") or {})
+        choice = (data.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        calls = msg.get("tool_calls") or []
+        text = (msg.get("content") or "").strip() if isinstance(msg.get("content"), str) else ""
+        if not calls:
+            return text, ""
+        if text:
+            log(f"💭 {text}")
+        messages.append(_clean(msg))
+        for call in calls:
+            fn = call.get("function") or {}
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.get("id", ""),
+                    "content": _call_tool(by_name, fn.get("name", ""), fn.get("arguments")),
+                }
+            )
+        final_text = text
+        if max_cost_usd is not None and usage.cost_usd >= max_cost_usd:
+            return final_text, f"stopped at the ${max_cost_usd:.2f} cost cap"
+        if should_stop and should_stop():
+            return final_text, "stopped on request"
+    return final_text, f"stopped after hitting max_iterations={max_iterations}"
+
+
+def _validation_details(e: Exception) -> str:
+    """'Invalid arguments' alone doesn't let a model fix its call; name the bad fields."""
+    cause = e.__cause__
+    errors = getattr(cause, "errors", None)
+    if not callable(errors):
+        return ""
+    parts = []
+    for err in errors()[:8]:
+        field = ".".join(str(x) for x in err.get("loc", ())) or "(arguments)"
+        parts.append(f"{field}: {err.get('msg', 'invalid')}")
+    return " (" + "; ".join(parts) + ")" if parts else ""
+
+
+def _call_tool(by_name: dict, name: str, raw_args) -> str:
+    tool = by_name.get(name)
+    if tool is None:
+        return f"Error: there is no tool named {name!r}. Available: {', '.join(by_name)}"
+    try:
+        args = raw_args if isinstance(raw_args, dict) else json.loads(raw_args or "{}")
+    except ValueError:
+        return f"Error: the arguments for {name} were not valid JSON; send a JSON object."
+    try:
+        result = tool.call(args)
+    except ToolError as e:
+        return f"Error: {e}"
+    except Exception as e:  # bad argument types, etc.: tell the model, like the Claude runner
+        return f"Error: {e}{_validation_details(e)}"
+    return result if isinstance(result, str) else json.dumps(result)

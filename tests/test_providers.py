@@ -1,0 +1,269 @@
+"""The OpenAI-compatible loop (free-tier providers), against a fake provider. Offline."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from anthropic import beta_tool
+from anthropic.lib.tools import ToolError
+
+from firstpr.agent import Usage, run_agent
+from firstpr.providers import (
+    ChatClient,
+    ProviderError,
+    default_provider,
+    missing_key_message,
+    pick_model,
+    run_loop,
+    tool_schemas,
+)
+
+KEYS = ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY")
+
+
+@pytest.fixture(autouse=True)
+def no_keys(monkeypatch):
+    for k in (*KEYS, "FIRSTPR_PROVIDER", "FIRSTPR_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+
+
+@beta_tool
+def add(a: int, b: int) -> str:
+    """Add two numbers.
+
+    Args:
+        a: first
+        b: second
+    """
+    return str(a + b)
+
+
+@beta_tool
+def fail() -> str:
+    """Always fails."""
+    raise ToolError("not cloned yet, call clone_repo first")
+
+
+def tool_call(name: str, args: dict, call_id: str = "c1", **extra) -> dict:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(args)},
+        **extra,
+    }
+
+
+def reply(content: str | None = None, calls: list | None = None) -> dict:
+    msg = {"role": "assistant", "content": content}
+    if calls:
+        msg["tool_calls"] = calls
+    return {
+        "choices": [{"message": msg}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 10},
+    }
+
+
+class FakeProvider:
+    """Replays scripted responses and records each request body."""
+
+    def __init__(self, responses: list, models: list[str] | None = None):
+        self.responses = list(responses)
+        self.models = models or []
+        self.bodies: list[dict] = []
+        self.headers: list = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.headers.append(request.headers)
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": m} for m in self.models]})
+        self.bodies.append(json.loads(request.content))
+        r = self.responses.pop(0)
+        return r if isinstance(r, httpx.Response) else httpx.Response(200, json=r)
+
+
+def client_for(fake: FakeProvider, provider: str = "gemini", sleeps: list | None = None):
+    return ChatClient(
+        provider,
+        api_key="test-key",
+        transport=httpx.MockTransport(fake),
+        sleep=(sleeps.append if sleeps is not None else lambda s: None),
+    )
+
+
+def test_tool_schemas_map_beta_tools_to_openai_functions():
+    (schema,) = tool_schemas([add])
+    assert schema["type"] == "function"
+    fn = schema["function"]
+    assert fn["name"] == "add" and fn["description"].startswith("Add two numbers")
+    assert fn["parameters"]["required"] == ["a", "b"]
+
+
+def test_loop_runs_tools_and_returns_final_text():
+    fake = FakeProvider(
+        [
+            reply("Let me add.", [tool_call("add", {"a": 2, "b": 3})]),
+            reply("The answer is 5."),
+        ]
+    )
+    usage, logs = Usage(prices=(0, 0, 0, 0)), []
+    text, stopped = run_loop(client_for(fake), "m", "system", "task", [add], usage, log=logs.append)
+    assert (text, stopped) == ("The answer is 5.", "")
+    first, second = fake.bodies
+    assert first["messages"][0] == {"role": "system", "content": "system"}
+    assert first["tools"][0]["function"]["name"] == "add"
+    tool_msg = second["messages"][-1]
+    assert tool_msg == {"role": "tool", "tool_call_id": "c1", "content": "5"}
+    assert usage.turns == 2 and usage.input_tokens == 200 and usage.cost_usd == 0
+    assert logs == ["💭 Let me add."]
+    assert fake.headers[0]["authorization"] == "Bearer test-key"
+
+
+def test_gemini_thought_signatures_are_sent_back():
+    sig = {"google": {"thought_signature": "abc"}}
+    fake = FakeProvider(
+        [reply(None, [tool_call("add", {"a": 1, "b": 1}, extra_content=sig)]), reply("2")]
+    )
+    run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+    assistant = fake.bodies[1]["messages"][2]
+    assert assistant["role"] == "assistant" and assistant["content"] == ""
+    assert assistant["tool_calls"][0]["extra_content"] == sig
+
+
+def test_tool_errors_unknown_tools_and_bad_json_go_back_to_the_model():
+    bad_json = {"id": "c3", "type": "function", "function": {"name": "add", "arguments": "{oops"}}
+    fake = FakeProvider(
+        [
+            reply(None, [tool_call("fail", {}, "c1"), tool_call("nope", {}, "c2"), bad_json]),
+            reply("gave up"),
+        ]
+    )
+    run_loop(client_for(fake), "m", "s", "t", [add, fail], Usage())
+    results = [m["content"] for m in fake.bodies[1]["messages"] if m["role"] == "tool"]
+    assert results[0] == "Error: not cloned yet, call clone_repo first"
+    assert "no tool named 'nope'" in results[1]
+    assert "not valid JSON" in results[2]
+
+
+def test_rate_limits_are_retried_with_retry_after():
+    sleeps: list[float] = []
+    fake = FakeProvider(
+        [httpx.Response(429, headers={"retry-after": "7"}), httpx.Response(503), reply("ok")]
+    )
+    text, _ = run_loop(client_for(fake, sleeps=sleeps), "m", "s", "t", [add], Usage())
+    assert text == "ok" and sleeps == [7.0, 10.0]
+
+
+def test_persistent_rate_limit_and_bad_key_raise_clear_errors():
+    fake = FakeProvider([httpx.Response(429)] * 10)
+    with pytest.raises(ProviderError, match="rate limit"):
+        run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+    fake = FakeProvider([httpx.Response(401)])
+    with pytest.raises(ProviderError, match="GEMINI_API_KEY"):
+        run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+
+
+def test_loop_stops_at_max_iterations_and_on_request():
+    loop_forever = [reply(None, [tool_call("add", {"a": 1, "b": 1})])] * 5
+    _, stopped = run_loop(
+        client_for(FakeProvider(loop_forever)), "m", "s", "t", [add], Usage(), max_iterations=3
+    )
+    assert "max_iterations=3" in stopped
+    _, stopped = run_loop(
+        client_for(FakeProvider(loop_forever)), "m", "s", "t", [add], Usage(),
+        should_stop=lambda: True,
+    )  # fmt: skip
+    assert stopped == "stopped on request"
+
+
+def test_pick_model_prefers_newest_stable_flash():
+    ids = [
+        "models/gemini-2.0-flash",
+        "models/gemini-2.5-flash",
+        "models/gemini-2.5-flash-lite",
+        "models/gemini-2.5-pro",
+        "models/gemini-3.0-flash-preview-09-2026",
+        "models/text-embedding-004",
+        "models/gemini-2.5-flash-image",
+    ]
+    assert pick_model(ids) == "gemini-2.5-flash"
+    assert pick_model(["meta/llama:free", "x/big"]) == "meta/llama:free"
+    assert pick_model(["models/text-embedding-004"]) is None
+
+
+def test_model_is_resolved_from_flag_env_or_provider_list(monkeypatch):
+    fake = FakeProvider([], models=["models/gemini-2.5-flash", "models/gemini-2.5-pro"])
+    c = client_for(fake)
+    assert c.resolve_model(None) == "gemini-2.5-flash"
+    assert c.resolve_model("gemini-2.5-pro") == "gemini-2.5-pro"
+    monkeypatch.setenv("FIRSTPR_MODEL", "from-env")
+    assert c.resolve_model(None) == "from-env"
+
+
+def test_default_provider_follows_the_keys_in_env(monkeypatch):
+    assert default_provider() == "anthropic"
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-real")
+    assert default_provider() == "gemini"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-...")  # unfilled placeholder: ignored
+    assert default_provider() == "gemini"
+    monkeypatch.setenv("FIRSTPR_PROVIDER", "groq")
+    assert default_provider() == "groq"
+    monkeypatch.setenv("FIRSTPR_PROVIDER", "nope")
+    with pytest.raises(ProviderError):
+        default_provider()
+
+
+def test_missing_key_messages_point_at_free_options(monkeypatch):
+    assert "GEMINI_API_KEY" in missing_key_message("anthropic")
+    assert "aistudio.google.com" in missing_key_message("gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-real")
+    assert missing_key_message("gemini") is None
+    with pytest.raises(ProviderError):
+        ChatClient("groq")  # no GROQ_API_KEY
+
+
+def test_run_agent_on_a_free_provider_submits_a_brief(tmp_path):
+    """End to end through run_agent: the real tools, a fake provider, no network."""
+    good = {
+        "repo": "a/b",
+        "issue_url": "https://github.com/a/b/issues/1",
+        "title": "Fix the thing",
+        "difficulty": 2,
+        "fit_reason": "small and well scoped",
+        "summary": "s",
+        "relevant_files": ["x.py"],
+        "setup_steps": ["pip install -e ."],
+        "suggested_approach": ["edit x.py"],
+        "open_questions": [],
+    }
+    bad = {k: v for k, v in good.items() if k != "difficulty"}
+    fake = FakeProvider(
+        [
+            reply(None, [tool_call("submit_brief", bad, "c1")]),
+            reply(None, [tool_call("submit_brief", good, "c2")]),
+            reply("Found one issue."),
+        ]
+    )
+    logs: list[str] = []
+    briefs, summary, usage = run_agent(
+        "beginner",
+        count=1,
+        workspace_dir=str(tmp_path),
+        log=logs.append,
+        use_sandbox=False,
+        use_memory=False,
+        provider="gemini",
+        model="gemini-test",
+        chat_client=client_for(fake),
+    )
+    assert summary == "Found one issue."
+    assert [b.title for b in briefs] == ["Fix the thing"]
+    assert usage.cost_usd == 0 and usage.turns == 3
+    assert "🤖 model: gemini/gemini-test" in logs
+    assert fake.bodies[0]["model"] == "gemini-test"
+    names = {t["function"]["name"] for t in fake.bodies[0]["tools"]}
+    assert {"search_issues", "read_issue", "clone_repo", "submit_brief"} <= names
+    # the bad call came back with the field to fix, so the model can correct itself
+    first_result = fake.bodies[1]["messages"][-1]["content"]
+    assert first_result.startswith("Error:") and "difficulty" in first_result

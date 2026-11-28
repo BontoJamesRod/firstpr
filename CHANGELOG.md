@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+- **Free API keys:** `firstpr find` and `firstpr web` also run on Gemini, Groq or OpenRouter
+  through a second, OpenAI-compatible agent loop (`firstpr/providers.py`) that drives the same
+  tools. The provider follows whichever key is in `.env` (`--provider` / `FIRSTPR_PROVIDER`
+  override); the model is picked from the provider's list (`--model` / `FIRSTPR_MODEL`);
+  free-tier rate limits are retried with backoff; a model's bad tool arguments come back naming
+  the wrong fields. `render.yaml` takes `GEMINI_API_KEY`, so the demo can be hosted for free
 - Evals: a run stops at the first Claude usage-limit message instead of failing every remaining
   case, and `--resume` re-runs cases that crashed before the agent worked
 - Evals: hard set (25 issues that don't name the file): 23/25 strict, 24/25 with folder credit.

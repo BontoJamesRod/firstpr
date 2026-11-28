@@ -85,13 +85,22 @@ The visitor IP and run IDs are never logged to disk. Profiles are capped at 500 
 The repo ships a `Dockerfile` (Python 3.12 slim + git, non-root user, `.[web]` only) and a
 `render.yaml` blueprint.
 
-**Render (free tier):** New + → Blueprint → pick the repo. Render reads `render.yaml`, builds the
-Dockerfile, and asks for `ANTHROPIC_API_KEY` (and optionally `GITHUB_TOKEN`), which stay in its
-dashboard, never in git. The blueprint turns on `FIRSTPR_WEB_TRUST_PROXY` (Render's proxy sets
-`X-Forwarded-For`) and sets a $5 daily budget. Health check: `/api/status`.
+**Render (free tier, with a free Gemini key):**
+1. Render dashboard → **New +** → **Blueprint** → pick this repo. Render reads `render.yaml` and
+   builds the Dockerfile.
+2. It asks for the secret values. Fill in `GEMINI_API_KEY` (free, from
+   https://aistudio.google.com/apikey) and leave `ANTHROPIC_API_KEY` empty; or the reverse to run
+   on Claude. `GITHUB_TOKEN` is optional but strongly recommended, because without it every
+   visitor shares GitHub's 60 requests/hour. Secrets stay in Render's dashboard, never in git.
+3. **Apply**. The first build takes a few minutes; the URL is shown at the top of the service.
+
+The blueprint turns on `FIRSTPR_WEB_TRUST_PROXY` (Render's proxy sets `X-Forwarded-For`) and sets
+a $5 daily budget (Claude only; Gemini free-tier runs cost $0, so there the per-visitor and
+concurrency limits plus Google's own free-tier limits are what cap usage). Health check:
+`/api/status`, which also reports the provider.
 
 **Anywhere with Docker:** `docker build -t firstpr .` then
-`docker run -p 8000:8000 -e ANTHROPIC_API_KEY=... firstpr`.
+`docker run -p 8000:8000 -e GEMINI_API_KEY=... firstpr`.
 
 **Without Docker:** `pip install ".[web]"` and run `firstpr web --host 0.0.0.0 --port $PORT`.
 

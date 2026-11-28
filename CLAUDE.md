@@ -5,6 +5,8 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 
 ## Layout
 - `firstpr/agent.py`: system prompt, the seven `@beta_tool` tools, `run_agent()` (Claude tool runner loop)
+- `firstpr/providers.py`: second agent loop over OpenAI-compatible APIs (Gemini/Groq/OpenRouter, free
+  tiers) driving the same `make_tools()` objects; `run_agent(provider=...)` dispatches to it
 - `firstpr/github.py`: GitHub REST issue search (`build_query`, `GitHubClient`, `Issue`)
 - `firstpr/workspace.py`: shallow clone and read-only file access, sandboxed to the clone dir
 - `firstpr/mcp_server.py`: the same tools + `find_issues` prompt over MCP (`mcp` 2.x `MCPServer`)

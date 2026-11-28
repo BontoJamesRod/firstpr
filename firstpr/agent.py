@@ -33,6 +33,8 @@ class Usage:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     turns: int = 0
+    # Free-tier providers (providers.py) pass (0, 0, 0, 0), so their runs show $0.00.
+    prices: tuple[float, float, float, float] = PRICE_PER_MTOK
 
     def add(self, usage) -> None:
         self.turns += 1
@@ -41,9 +43,15 @@ class Usage:
         self.cache_read_tokens += getattr(usage, "cache_read_input_tokens", 0) or 0
         self.cache_write_tokens += getattr(usage, "cache_creation_input_tokens", 0) or 0
 
+    def add_openai(self, usage: dict) -> None:
+        """Usage from an OpenAI-compatible response ({"prompt_tokens", "completion_tokens"})."""
+        self.turns += 1
+        self.input_tokens += usage.get("prompt_tokens", 0) or 0
+        self.output_tokens += usage.get("completion_tokens", 0) or 0
+
     @property
     def cost_usd(self) -> float:
-        p_in, p_out, p_read, p_write = PRICE_PER_MTOK
+        p_in, p_out, p_read, p_write = self.prices
         return (
             self.input_tokens * p_in
             + self.output_tokens * p_out
@@ -492,14 +500,19 @@ def run_agent(
     should_stop: Callable[[], bool] | None = None,
     on_brief: Callable[[Brief], str | None] | None = None,
     github: GitHubClient | None = None,
+    provider: str = "anthropic",
+    model: str | None = None,
+    chat_client=None,
 ) -> tuple[list[Brief], str, Usage]:
     """Run the agent. Returns (briefs, final summary text, token usage).
 
     `max_cost_usd` ends the run after the turn that crosses it (the web app's per-visitor cap);
     `should_stop` is checked after every turn (e.g. the visitor closed the page). Both end the
     loop between turns, so tool calls already made still finish.
+
+    `provider` other than "anthropic" ("gemini", "groq", "openrouter") runs the same tools
+    through the OpenAI-compatible loop in providers.py, which works on free API keys.
     """
-    client = client or anthropic.Anthropic()
     briefs: list[Brief] = []
     sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
     log("🐳 Docker sandbox: on" if sandbox else "📖 Docker sandbox: off (read-only verification)")
@@ -516,6 +529,13 @@ def run_agent(
 
     task = build_task(profile, count, language)
 
+    if provider != "anthropic":
+        return _run_openai_compatible(
+            provider, model, chat_client, task, tools, briefs, sandbox, log,
+            max_iterations, max_cost_usd, should_stop,
+        )  # fmt: skip
+
+    client = client or anthropic.Anthropic()
     runner = client.beta.messages.tool_runner(
         model=MODEL,
         max_tokens=16000,
@@ -576,6 +596,39 @@ def run_agent(
         elif final.stop_reason == "tool_use":
             summary += f"\n(stopped after hitting max_iterations={max_iterations})"
     return briefs, summary, usage
+
+
+def _run_openai_compatible(
+    provider, model, chat_client, task, tools, briefs, sandbox, log,
+    max_iterations, max_cost_usd, should_stop,
+):  # fmt: skip
+    from . import providers
+
+    usage = Usage(prices=(0.0, 0.0, 0.0, 0.0))
+    try:
+        client = chat_client or providers.ChatClient(provider)
+        model = client.resolve_model(model)
+        log(f"🤖 model: {provider}/{model}")
+        text, stopped = providers.run_loop(
+            client,
+            model,
+            SYSTEM_PROMPT,
+            task,
+            tools,
+            usage,
+            log=log,
+            max_iterations=max_iterations,
+            max_cost_usd=max_cost_usd,
+            should_stop=should_stop,
+        )
+    except Exception as e:
+        e.firstpr_usage = usage
+        raise
+    finally:
+        if sandbox:
+            sandbox.close_all()
+    summary = text + (f"\n({stopped})" if stopped else "")
+    return briefs, summary.strip(), usage
 
 
 def _slug(text: str) -> str:

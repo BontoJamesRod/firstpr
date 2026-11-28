@@ -49,15 +49,19 @@ def cmd_find_dry_run(args: argparse.Namespace) -> int:
 def cmd_find(args: argparse.Namespace) -> int:
     if args.dry_run:
         return cmd_find_dry_run(args)
-    key = os.environ.get("ANTHROPIC_API_KEY", "")
-    if not key or key.endswith("..."):
-        print(
-            "ANTHROPIC_API_KEY is not set. Put it in the .env file in the project folder\n"
-            "(copy .env.example to .env) or set it in your terminal. "
-            "Get a key at https://console.anthropic.com",
-            file=sys.stderr,
-        )
+    from .providers import ProviderError, default_provider, missing_key_message
+
+    try:
+        provider = args.provider or default_provider()
+    except ProviderError as e:
+        print(e, file=sys.stderr)
         return 2
+    problem = missing_key_message(provider)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
+    if provider != "anthropic":
+        print(f"Provider: {provider} (OpenAI-compatible API; --effort doesn't apply)")
     writer = BriefWriter(args.out)  # saves each brief the moment it's submitted
     try:
         briefs, summary, usage = run_agent(
@@ -69,6 +73,8 @@ def cmd_find(args: argparse.Namespace) -> int:
             use_sandbox=not args.no_sandbox,
             effort=args.effort,
             on_brief=writer,
+            provider=provider,
+            model=args.model,
         )
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
@@ -187,9 +193,17 @@ def cmd_web(args: argparse.Namespace) -> int:
     except ImportError:
         print('The web app needs extra packages: pip install -e ".[web]"', file=sys.stderr)
         return 2
-    key = os.environ.get("ANTHROPIC_API_KEY", "")
-    if not key or key.endswith("..."):
-        print("note: ANTHROPIC_API_KEY is not set, so runs will fail.", file=sys.stderr)
+    from .providers import ProviderError, default_provider, missing_key_message
+
+    try:
+        provider = default_provider()
+    except ProviderError as e:
+        print(e, file=sys.stderr)
+        return 2
+    problem = missing_key_message(provider)
+    print(f"Provider: {provider}" + (" (no key, so runs will fail)" if problem else ""))
+    if problem:
+        print(problem, file=sys.stderr)
     print(f"FirstPR web app on http://{args.host}:{args.port}  (Ctrl+C to stop)")
     serve(args.host, args.port)
     return 0
@@ -251,7 +265,14 @@ def cmd_memory(args: argparse.Namespace) -> int:
     return 0
 
 
-SECRET_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN")
+SECRET_VARS = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "GITHUB_TOKEN",
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "OPENROUTER_API_KEY",
+)
 
 
 def drop_placeholder_secrets() -> None:
@@ -276,6 +297,15 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--count", type=int, default=3, help="number of briefs to produce")
     f.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
     f.add_argument("--max-iterations", type=int, default=40)
+    f.add_argument(
+        "--provider",
+        default=None,
+        choices=["anthropic", "gemini", "groq", "openrouter"],
+        help="model provider (default: whichever API key is in .env; gemini and groq are free)",
+    )
+    f.add_argument(
+        "--model", default=None, help="model id for --provider (default: picked automatically)"
+    )
     f.add_argument(
         "--workspace", default=None, help="where repos get cloned (default ~/.firstpr/workspaces)"
     )
