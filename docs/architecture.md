@@ -127,7 +127,7 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 | Bad repo name injected into `git clone` | `owner/name` regex check; arguments passed as a list, never through a shell | `Workspace.repo_dir`, `clone` |
 | Giant repo or file floods the context | `--depth 1`, blobs over 2 MB skipped, file/list/grep output capped | `workspace.py` |
 | Runaway loop or cost | `max_iterations` (default 40); `max_cost_usd` stops after the turn that crosses it | `run_agent` |
-| Public web demo runs up a bill | Per-run cost cap, daily budget (running jobs count at their cap), runs per IP, concurrency limit | `web.py`, [v2 design](design/v2-web-app.md) |
+| Public web demo runs up a bill | Per-run cost cap, daily budget (running jobs count at their cap, crashed jobs count what they spent), runs per IP, concurrency limit, runs stopped 90 s after their page closes | `web.py`, [v2 design](design/v2-web-app.md) |
 | Model output or issue text injects HTML into the page | Rendered with `textContent` only; CSP `default-src 'self'`; issue links only to github.com | `static/app.js`, `web.py` |
 | A tool fails | `ToolError` → returned as `is_error` so the model can recover instead of crashing | `guard()` in `agent.py` |
 | Model refuses a step | Server-side fallback to another model (`fallbacks="default"`) | `run_agent` |

@@ -64,7 +64,8 @@ All configurable by environment variable; defaults are for a small public demo.
 | Trust `X-Forwarded-For` for the visitor IP (only behind a proxy you control) | off | `FIRSTPR_WEB_TRUST_PROXY=1` |
 
 The daily budget counts runs still in progress at their cost cap, so a burst of parallel runs
-can't overshoot it.
+can't overshoot it. A run that crashes counts what it spent before failing (`run_agent` attaches
+its usage to the exception), or its full cap when that's unknown.
 
 The visitor IP and run IDs are never logged to disk. Profiles are capped at 500 characters.
 
