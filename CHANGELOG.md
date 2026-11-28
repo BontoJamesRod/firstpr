@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- **Web app redesign:** a calm, white, type-led page: serif headline, one composer box with
+  language and brief-count controls, example profiles, a labelled activity timeline with a timer,
+  and brief cards with difficulty dots, a verification tag, inline code and an Open-the-issue
+  button. Model text gets safe `**bold**` and ` `code` ` rendering (DOM nodes, never HTML);
+  dark mode follows the system
 - **Already-fixed issues are caught in code:** `submit_brief` looks up merged pull requests that
   reference the issue and rejects a brief that doesn't name them (the model must drop the issue,
   or name the PR and say what's left, as for umbrella issues). Found on the live demo: a free
