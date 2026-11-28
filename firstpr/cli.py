@@ -170,6 +170,20 @@ def cmd_eval_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_web(args: argparse.Namespace) -> int:
+    try:
+        from .web import serve
+    except ImportError:
+        print('The web app needs extra packages: pip install -e ".[web]"', file=sys.stderr)
+        return 2
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not key or key.endswith("..."):
+        print("note: ANTHROPIC_API_KEY is not set, so runs will fail.", file=sys.stderr)
+    print(f"FirstPR web app on http://{args.host}:{args.port}  (Ctrl+C to stop)")
+    serve(args.host, args.port)
+    return 0
+
+
 def mcp_config(project_dir: Path) -> dict:
     """The .mcp.json entry that lets Claude Code launch FirstPR with this Python."""
     project_dir = project_dir.resolve()
@@ -320,6 +334,11 @@ def main(argv: list[str] | None = None) -> int:
     mf = mes.add_parser("forget", help="remove an issue from memory")
     mf.add_argument("issue", help="owner/name#123 or the issue URL")
     mf.set_defaults(func=cmd_memory)
+
+    w = sub.add_parser("web", help="serve the web app (v2): profile form, live log, brief cards")
+    w.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to accept outside connections")
+    w.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
+    w.set_defaults(func=cmd_web)
 
     sc = sub.add_parser("setup-claude", help="write .mcp.json so Claude Code can use FirstPR")
     sc.add_argument("--dir", default=".", help="project folder (default: current folder)")

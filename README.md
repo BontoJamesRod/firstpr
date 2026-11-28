@@ -53,13 +53,16 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 
 **Safety:** every path the agent passes in is checked so it can't leave its clone, including through `../` paths or symlinks. When Docker is running, the agent can also run the project's tests to reproduce the bug, but only inside a throwaway container with no network, no access to your files, and CPU, memory and time limits.
 
-## Two ways to run it
+## Three ways to run it
 
 - **With Claude Code (no API key):** `firstpr setup-claude`, then run `claude` in the project
   folder and type `/find-issues beginner who knows Python, 1 issue`. FirstPR is an **MCP server**, so it runs on your
   Claude subscription.
 - **With the Claude API:** `firstpr find --profile "..."`, which runs our own agent loop
-  (pay per token).
+  (pay per token). `--dry-run` previews a run for free.
+- **In the browser:** `firstpr web`, then open http://127.0.0.1:8000. Type who you are, watch the
+  agent work live, and get brief cards. Per-run and daily cost caps make it safe to host publicly
+  ([design](docs/design/v2-web-app.md)).
 
 Full steps: [docs/getting-started.md](docs/getting-started.md).
 
@@ -68,21 +71,26 @@ Full steps: [docs/getting-started.md](docs/getting-started.md).
 ```bash
 git clone <this repo> && cd firstpr
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev]"                  # ".[web]" is enough for just the web app
 export ANTHROPIC_API_KEY=sk-ant-...      # required for `find`
 export GITHUB_TOKEN=ghp_...              # optional, raises the search rate limit
 firstpr search docs --language python    # no LLM, checks GitHub access
 firstpr find --profile "beginner, knows JavaScript and React" --language typescript
+firstpr web                              # browser UI on http://127.0.0.1:8000
 pytest
 ```
 
 ## Roadmap
 
 - [x] **v0:** search, clone, read code, write structured briefs (CLI)
-- [ ] **v1:** a Docker sandbox so the agent can install the project, run its tests and reproduce the bug
-- [ ] **v2:** a web app with a public demo link
-- [ ] **v3:** an evaluation suite: verification rate, brief accuracy and cost per brief across 100+ issues
-- [ ] Memory: skip repos and issues you've already seen, and learn from the briefs you accept or reject
+- [x] **v1:** a Docker sandbox so the agent can install the project, run its tests and reproduce the bug
+- [x] **v2:** a web app with live progress and cost caps ([design](docs/design/v2-web-app.md))
+- [ ] **v2:** deployed with a public demo link
+- [x] **v3:** an evaluation suite ([results](docs/eval-results.md)); growing it to 100+ issues next
+- [x] Memory: skip issues you've already seen, taken or rejected
+- [ ] Learn from the briefs you accept or reject
+
+Full roadmap: [docs/roadmap.md](docs/roadmap.md).
 
 ## Tech
-Python · Claude API (tool runner, adaptive thinking) · MCP (Model Context Protocol) server · GitHub REST API · git · pytest
+Python · Claude API (tool runner, adaptive thinking) · MCP (Model Context Protocol) server · FastAPI + Server-Sent Events · GitHub REST API · git · pytest

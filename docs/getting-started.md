@@ -193,6 +193,20 @@ folder whenever you like.
 | `firstpr setup-claude [--dir .]` | Write `.mcp.json` for Claude Code |
 | `firstpr mcp [--workspace W] [--out O]` | Serve the tools over MCP (stdio); `--no-sandbox` hides `run_command`. Claude Code starts this for you, so you rarely run it by hand |
 
+### `firstpr web`, the browser app
+Install the extras once with `pip install -e ".[web]"`, then run `firstpr web` and open
+http://127.0.0.1:8000. It uses the same `ANTHROPIC_API_KEY` as `firstpr find`.
+
+| Flag / variable | Default | Meaning |
+|---|---|---|
+| `--host` / `--port` | `127.0.0.1` / `8000` (or `$PORT`) | Use `--host 0.0.0.0` when hosting |
+| `FIRSTPR_WEB_MAX_COST_USD` | 0.75 | A run stops after the turn that crosses this |
+| `FIRSTPR_WEB_DAILY_BUDGET_USD` | 10 | Total spend per day (UTC) before new runs are refused |
+| `FIRSTPR_WEB_RUNS_PER_IP` | 3 | Runs per visitor per day |
+| `FIRSTPR_WEB_MAX_CONCURRENT` | 2 | Runs at the same time |
+| `FIRSTPR_WEB_EFFORT` | medium | Effort for web runs |
+| `FIRSTPR_WEB_TRUST_PROXY` | off | Set to `1` behind a hosting proxy, so limits apply per real visitor |
+
 ### `firstpr search`, a plain GitHub search with no AI
 | Arg/flag | Default | Meaning |
 |---|---|---|

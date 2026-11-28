@@ -303,3 +303,63 @@ def test_find_dry_run_needs_no_key(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "no tokens spent" in out and "Developer profile: beginner" in out
     assert "language:python" in out and "a/big#1" in out
+
+
+def _turns(n, stop_reason="tool_use", input_tokens=100_000):
+    from types import SimpleNamespace
+
+    return [
+        SimpleNamespace(
+            stop_reason=stop_reason,
+            content=[SimpleNamespace(type="text", text=f"turn {i}")],
+            usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=0),
+        )
+        for i in range(n)
+    ]
+
+
+def _client_yielding(messages, consumed):
+    from types import SimpleNamespace
+
+    def tool_runner(**kwargs):
+        for m in messages:
+            consumed.append(m)
+            yield m
+
+    return SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(tool_runner=tool_runner)))
+
+
+def test_run_agent_stops_at_cost_cap(monkeypatch, tmp_path):
+    from firstpr.agent import run_agent
+
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+    consumed = []
+    # each turn costs $0.40 (100k input tokens at $4/M); a $1 cap stops after the 3rd turn
+    client = _client_yielding(_turns(10), consumed)
+    _, summary, usage = run_agent(
+        "x",
+        workspace_dir=str(tmp_path),
+        client=client,
+        use_sandbox=False,
+        max_cost_usd=1.0,
+        log=lambda _: None,
+    )
+    assert len(consumed) == 3 and usage.turns == 3
+    assert "$1.00 cost cap" in summary
+
+
+def test_run_agent_should_stop(monkeypatch, tmp_path):
+    from firstpr.agent import run_agent
+
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+    consumed = []
+    client = _client_yielding(_turns(10, input_tokens=1), consumed)
+    _, summary, _ = run_agent(
+        "x",
+        workspace_dir=str(tmp_path),
+        client=client,
+        use_sandbox=False,
+        should_stop=lambda: len(consumed) >= 2,
+        log=lambda _: None,
+    )
+    assert len(consumed) == 2 and "stopped on request" in summary

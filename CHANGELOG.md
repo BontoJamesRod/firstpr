@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- **v2: web app.** `firstpr web` serves a page where you type who you are, watch the agent's
+  steps stream live (Server-Sent Events), and get brief cards. Built for a public demo: a cost cap
+  per run, a daily budget, runs per visitor IP, a concurrency limit, a Stop button, sandbox and
+  memory off, a temp clone folder per run. Install with `pip install -e ".[web]"`
+- `run_agent` gains `max_cost_usd`, `should_stop`, `on_brief` and `use_memory`
 - **Prompt caching** in `firstpr find`: one cache breakpoint after the tools and system prompt,
   plus automatic caching of the growing conversation, so each turn re-reads earlier turns at
   the cache price. The cost line now counts cache reads and writes

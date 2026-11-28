@@ -1,0 +1,268 @@
+"""v2 web app: run the agent from a browser and stream its progress (Server-Sent Events).
+
+Design and cost controls: docs/design/v2-web-app.md. Start with `firstpr web`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import secrets
+import shutil
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from .agent import Brief, Usage, run_agent
+
+log = logging.getLogger("firstpr.web")
+STATIC = Path(__file__).parent / "static"
+KEEP_FINISHED_SECONDS = 3600
+MAX_ITERATIONS = 30
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+@dataclass
+class Settings:
+    max_cost_usd: float = 0.75
+    daily_budget_usd: float = 10.0
+    runs_per_ip: int = 3
+    max_concurrent: int = 2
+    effort: str = "medium"
+    trust_proxy: bool = False
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        return cls(
+            max_cost_usd=_env_float("FIRSTPR_WEB_MAX_COST_USD", cls.max_cost_usd),
+            daily_budget_usd=_env_float("FIRSTPR_WEB_DAILY_BUDGET_USD", cls.daily_budget_usd),
+            runs_per_ip=int(_env_float("FIRSTPR_WEB_RUNS_PER_IP", cls.runs_per_ip)),
+            max_concurrent=int(_env_float("FIRSTPR_WEB_MAX_CONCURRENT", cls.max_concurrent)),
+            effort=os.environ.get("FIRSTPR_WEB_EFFORT", cls.effort),
+            trust_proxy=os.environ.get("FIRSTPR_WEB_TRUST_PROXY", "") in {"1", "true", "yes"},
+        )
+
+
+class RunRequest(BaseModel):
+    profile: str = Field(min_length=3, max_length=500)
+    language: str = Field(default="", max_length=30, pattern=r"^[A-Za-z0-9+#.\- ]*$")
+    count: int = Field(default=1, ge=1, le=3)
+
+
+@dataclass
+class Run:
+    id: str
+    events: list[dict] = field(default_factory=list)
+    done: bool = False
+    finished_at: float | None = None
+    cancel: threading.Event = field(default_factory=threading.Event)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def emit(self, kind: str, data) -> None:
+        with self.lock:
+            self.events.append({"event": kind, "data": data})
+
+
+class RunManager:
+    """In-memory runs plus the limits that keep a public demo affordable."""
+
+    def __init__(self, settings: Settings, run_fn: Callable = run_agent):
+        self.settings = settings
+        self.run_fn = run_fn
+        self.runs: dict[str, Run] = {}
+        self._lock = threading.Lock()
+        self._day = ""
+        self._spent = 0.0
+        self._per_ip: dict[str, int] = {}
+        self._active = 0
+
+    def _roll_day(self) -> None:
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if today != self._day:
+            self._day, self._spent, self._per_ip = today, 0.0, {}
+
+    def _prune(self) -> None:
+        cutoff = time.time() - KEEP_FINISHED_SECONDS
+        for rid in [r.id for r in self.runs.values() if r.finished_at and r.finished_at < cutoff]:
+            del self.runs[rid]
+
+    def start(self, req: RunRequest, ip: str) -> Run:
+        s = self.settings
+        with self._lock:
+            self._roll_day()
+            self._prune()
+            if self._per_ip.get(ip, 0) >= s.runs_per_ip:
+                raise HTTPException(429, f"Daily limit reached ({s.runs_per_ip} runs per visitor).")
+            # Runs in progress count at their cap, so parallel runs can't overshoot the budget.
+            committed = self._spent + self._active * s.max_cost_usd
+            if committed + s.max_cost_usd > s.daily_budget_usd:
+                raise HTTPException(503, "Today's demo budget is used up. Try again tomorrow.")
+            if self._active >= s.max_concurrent:
+                raise HTTPException(503, "The agent is busy with other visitors. Try in a minute.")
+            self._per_ip[ip] = self._per_ip.get(ip, 0) + 1
+            self._active += 1
+            run = Run(id=secrets.token_urlsafe(16))
+            self.runs[run.id] = run
+        threading.Thread(target=self._work, args=(run, req), daemon=True).start()
+        return run
+
+    def _work(self, run: Run, req: RunRequest) -> None:
+        workspace = tempfile.mkdtemp(prefix="firstpr-web-")
+        usage = Usage()
+        try:
+            briefs, summary, usage = self.run_fn(
+                profile=req.profile,
+                count=req.count,
+                language=req.language,
+                workspace_dir=workspace,
+                max_iterations=MAX_ITERATIONS,
+                effort=self.settings.effort,
+                log=lambda line: run.emit("log", line),
+                use_sandbox=False,
+                use_memory=False,
+                max_cost_usd=self.settings.max_cost_usd,
+                should_stop=run.cancel.is_set,
+                on_brief=lambda b: run.emit("brief", brief_json(b)),
+            )
+            run.emit(
+                "done",
+                {
+                    "summary": summary,
+                    "briefs": len(briefs),
+                    "cost_usd": round(usage.cost_usd, 4),
+                    "turns": usage.turns,
+                },
+            )
+        except Exception as e:  # report, don't crash the server; details stay in the server log
+            log.exception("run failed")
+            run.emit("error", _public_error(e))
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+            with self._lock:
+                self._spent += usage.cost_usd
+                self._active -= 1
+            run.done, run.finished_at = True, time.time()
+
+    def status(self) -> dict:
+        with self._lock:
+            self._roll_day()
+            return {
+                "active_runs": self._active,
+                "max_concurrent": self.settings.max_concurrent,
+                "budget_left_usd": round(max(self.settings.daily_budget_usd - self._spent, 0), 2),
+                "max_cost_per_run_usd": self.settings.max_cost_usd,
+            }
+
+
+def brief_json(b: Brief) -> dict:
+    return asdict(b)
+
+
+def _public_error(e: Exception) -> str:
+    name = type(e).__name__
+    if "Authentication" in name:
+        return "The server's Anthropic API key is missing or invalid."
+    if "RateLimit" in name:
+        return "The AI service is rate-limiting this demo. Please try again shortly."
+    return "The run failed unexpectedly. Please try again."
+
+
+def client_ip(request: Request, trust_proxy: bool) -> str:
+    if trust_proxy and (fwd := request.headers.get("x-forwarded-for")):
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def create_app(settings: Settings | None = None, run_fn: Callable = run_agent) -> FastAPI:
+    settings = settings or Settings.from_env()
+    manager = RunManager(settings, run_fn)
+    app = FastAPI(title="FirstPR", docs_url=None, redoc_url=None)
+    app.state.manager = manager
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/app.js")
+    def app_js():
+        return FileResponse(STATIC / "app.js", media_type="text/javascript")
+
+    @app.get("/api/status")
+    def status():
+        return manager.status()
+
+    @app.post("/api/runs", status_code=201)
+    def create_run(req: RunRequest, request: Request):
+        run = manager.start(req, client_ip(request, settings.trust_proxy))
+        return {"id": run.id}
+
+    @app.post("/api/runs/{run_id}/cancel")
+    def cancel_run(run_id: str):
+        run = manager.runs.get(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found.")
+        run.cancel.set()
+        return {"ok": True}
+
+    @app.get("/api/runs/{run_id}/events")
+    async def events(run_id: str, request: Request):
+        run = manager.runs.get(run_id)
+        if not run:
+            raise HTTPException(404, "Run not found.")
+        last = request.headers.get("last-event-id", "")
+        start = int(last) + 1 if last.isdigit() else 0
+
+        async def stream():
+            i = start
+            while True:
+                with run.lock:
+                    batch = run.events[i:]
+                for ev in batch:
+                    yield f"id: {i}\nevent: {ev['event']}\ndata: {json.dumps(ev['data'])}\n\n"
+                    i += 1
+                if run.done and i >= len(run.events):
+                    yield "event: end\ndata: {}\n\n"
+                    return
+                if await request.is_disconnected():
+                    return
+                await asyncio.sleep(0.3)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    return app
+
+
+def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+    import uvicorn
+
+    uvicorn.run(create_app(), host=host, port=port)

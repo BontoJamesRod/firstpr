@@ -38,6 +38,14 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 011: Server-Sent Events and in-memory state for the web app
+**Decision:** The web app streams progress over SSE from one process that keeps runs in a dict.
+**Why:** Progress only flows server to browser, SSE passes through every proxy, and
+`EventSource` reconnects by itself (resuming via `Last-Event-ID`). A demo doesn't need a
+database or a job queue yet.
+**Trade-offs:** a restart drops running jobs; one process caps how many runs can happen at once
+(also a cost control). Moving to Redis + a worker is the path if it ever needs to scale.
+
 ## 010: Cache the prefix, and let the cache follow the conversation
 **Decision:** In `firstpr find`, put an explicit cache breakpoint on the system prompt (which
 also covers the tools, since they render first) and turn on top-level automatic caching.

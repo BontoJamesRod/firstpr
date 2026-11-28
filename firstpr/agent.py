@@ -419,15 +419,30 @@ def run_agent(
     log: Callable[[str], None] = print,
     client: anthropic.Anthropic | None = None,
     use_sandbox: bool = True,
+    use_memory: bool = True,
+    max_cost_usd: float | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_brief: Callable[[Brief], str | None] | None = None,
 ) -> tuple[list[Brief], str, Usage]:
-    """Run the agent. Returns (briefs, final summary text, token usage)."""
+    """Run the agent. Returns (briefs, final summary text, token usage).
+
+    `max_cost_usd` ends the run after the turn that crosses it (the web app's per-visitor cap);
+    `should_stop` is checked after every turn (e.g. the visitor closed the page). Both end the
+    loop between turns, so tool calls already made still finish.
+    """
     client = client or anthropic.Anthropic()
     briefs: list[Brief] = []
     sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
     log("🐳 Docker sandbox: on" if sandbox else "📖 Docker sandbox: off (read-only verification)")
-    memory = Memory() if enabled_by_env() else None
+    memory = Memory() if use_memory and enabled_by_env() else None
     tools = make_tools(
-        GitHubClient(), Workspace(workspace_dir), briefs, log, sandbox=sandbox, memory=memory
+        GitHubClient(),
+        Workspace(workspace_dir),
+        briefs,
+        log,
+        on_brief=on_brief,
+        sandbox=sandbox,
+        memory=memory,
     )
 
     task = build_task(profile, count, language)
@@ -452,6 +467,7 @@ def run_agent(
 
     final = None
     usage = Usage()
+    stopped = ""
     try:
         for message in runner:
             final = message
@@ -463,6 +479,14 @@ def run_agent(
                     and message.stop_reason == "tool_use"
                 ):
                     log(f"💭 {block.text.strip()}")
+            if message.stop_reason != "tool_use":
+                continue  # last turn: nothing left to stop
+            if max_cost_usd is not None and usage.cost_usd >= max_cost_usd:
+                stopped = f"stopped at the ${max_cost_usd:.2f} cost cap"
+                break
+            if should_stop and should_stop():
+                stopped = "stopped on request"
+                break
     finally:
         if sandbox:
             sandbox.close_all()
@@ -473,7 +497,9 @@ def run_agent(
             summary = "The model declined to continue this run."
         else:
             summary = "\n".join(b.text for b in final.content if b.type == "text").strip()
-        if final.stop_reason == "tool_use":
+        if stopped:
+            summary += f"\n({stopped})"
+        elif final.stop_reason == "tool_use":
             summary += f"\n(stopped after hitting max_iterations={max_iterations})"
     return briefs, summary, usage
 
