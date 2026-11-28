@@ -46,7 +46,8 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 Design: [design/v2-web-app.md](design/v2-web-app.md)
 - [x] FastAPI backend that runs the agent and streams progress lines (Server-Sent Events)
 - [x] Simple frontend: a profile form, a live log, brief cards (light and dark, works on phones)
-- [ ] Deployed with a public link (Render, Fly.io or Railway); needs an account and an API key
+- [x] Deploy config: `Dockerfile` + Render blueprint (`render.yaml`)
+- [ ] Deployed with a public link: needs a Render account and an API key
 - [x] Rate limit and a cost cap per visitor, plus a daily budget and a concurrency limit
 
 **Done when:** a stranger can open the link and get a brief without installing anything.

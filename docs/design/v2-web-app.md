@@ -79,10 +79,21 @@ The visitor IP and run IDs are never logged to disk. Profiles are capped at 500 
 
 ## Deploying
 
-`firstpr web` serves the page and API. On a host such as Render or Fly.io: install with
-`pip install ".[web]"`, set `ANTHROPIC_API_KEY` (and optionally `GITHUB_TOKEN`) as secrets, and
-run `firstpr web --host 0.0.0.0 --port $PORT`. Set `FIRSTPR_WEB_TRUST_PROXY=1` when the host
-puts a proxy in front.
+The repo ships a `Dockerfile` (Python 3.12 slim + git, non-root user, `.[web]` only) and a
+`render.yaml` blueprint.
+
+**Render (free tier):** New + → Blueprint → pick the repo. Render reads `render.yaml`, builds the
+Dockerfile, and asks for `ANTHROPIC_API_KEY` (and optionally `GITHUB_TOKEN`), which stay in its
+dashboard, never in git. The blueprint turns on `FIRSTPR_WEB_TRUST_PROXY` (Render's proxy sets
+`X-Forwarded-For`) and sets a $5 daily budget. Health check: `/api/status`.
+
+**Anywhere with Docker:** `docker build -t firstpr .` then
+`docker run -p 8000:8000 -e ANTHROPIC_API_KEY=... firstpr`.
+
+**Without Docker:** `pip install ".[web]"` and run `firstpr web --host 0.0.0.0 --port $PORT`.
+
+Free tiers sleep when idle, so the first visit after a while takes ~30 s to wake up. In-memory
+state is lost on each sleep or redeploy, which is fine for a demo.
 
 ## Later
 

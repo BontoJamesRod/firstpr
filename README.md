@@ -61,8 +61,8 @@ FirstPR runs an agent loop on Claude with tool use. The model decides which tool
 - **With the Claude API:** `firstpr find --profile "..."`, which runs our own agent loop
   (pay per token). `--dry-run` previews a run for free.
 - **In the browser:** `firstpr web`, then open http://127.0.0.1:8000. Type who you are, watch the
-  agent work live, and get brief cards. Per-run and daily cost caps make it safe to host publicly
-  ([design](docs/design/v2-web-app.md)).
+  agent work live, and get brief cards. Per-run and daily cost caps make it safe to host publicly;
+  a `Dockerfile` and `render.yaml` make deploying it one click ([design](docs/design/v2-web-app.md#deploying)).
 
 Full steps: [docs/getting-started.md](docs/getting-started.md).
 

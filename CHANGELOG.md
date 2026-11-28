@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+- **Deploy-ready:** `Dockerfile` (non-root, web extras only) and a `render.yaml` blueprint, so
+  the web app goes live with one click plus an API key. Steps in docs/design/v2-web-app.md
 - Web app: a run whose page was closed stops after 90 seconds instead of spending up to its cap;
   a run that crashes still counts what it spent toward the daily budget (`run_agent` attaches
   usage to the exception); each brief card has **Copy as Markdown** and **Download .md**
