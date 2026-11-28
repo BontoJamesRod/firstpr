@@ -11,7 +11,7 @@ placeholders with real numbers as soon as you have them.
 > **verifies each issue against the real code**, reading it and running it inside a locked-down
 > Docker sandbox, before writing a contributor brief. On a **23-issue evaluation** built from
 > issues later fixed by merged PRs, its briefs named a file the real fix changed in **100% of
-> cases** (95% CI 86–100%; first-listed file right 96% of the time) at about **$0.26 per brief**.
+> cases** (95% CI 86–100%; first-listed file right 96% of the time), at about **$0.26 per issue**.
 > Ships as a CLI, an MCP server, and a web app with live streaming and per-visitor cost caps;
 > CI on Ubuntu and Windows.
 
@@ -70,7 +70,9 @@ stop-on-abandon rule, and the grounding checks above; caching the prompt prefix 
 cheap.
 
 **What would you do differently / next?**
-Point at the [roadmap](roadmap.md): the sandbox, the eval suite, memory.
+Raise precision (briefs name extra files) and measure it on a bigger, harder eval set; deploy
+the web demo; then let the eval drive prompt changes instead of intuition. See the
+[roadmap](roadmap.md).
 
 ## Show, don't tell
 - [ ] A GIF of a real run at the top of the README
