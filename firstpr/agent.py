@@ -70,8 +70,11 @@ UI text, function names) and `search_code` for them.
 module) and search for its name across the repo: features are usually wired up in more places \
 than their own file (registries, metadata or config files, `__init__` exports, CLI parsers, \
 routes). Those wiring files usually change too.
-- List the files the change must edit, most likely first. A file that is only related \
-background goes in the summary, not in relevant_files."""
+- List only the files the change must edit, most likely first: usually one to three. For each, \
+you should be able to say what edit it needs. Every extra file sends a beginner to read code they \
+don't need, so a file that is only related background (a similar module, the docs, the place \
+something is imported) goes in the summary, not in relevant_files. Add tests only when the fix \
+belongs in an existing test file."""
 
 SYSTEM_PROMPT = (
     """\

@@ -217,9 +217,10 @@ Issue text:
 The repository is pinned to the commit the issue was reported against: call `clone_repo` with \
 "{repo}". Then use `list_files`, `search_code` and `read_file` to find the code that would have to \
 change to resolve the issue, and call `submit_brief` exactly once. In `relevant_files`, list the \
-source files a contributor would most likely edit, most likely first (at most 5, repo-relative \
-paths, no line numbers). Don't list test or doc files unless the fix is only in them. Searching \
-for other issues and reading the issue thread are not available in this evaluation.
+source files a contributor would most likely edit, most likely first (usually 1-3, never more \
+than 5; repo-relative paths, no line numbers). Don't list test or doc files unless the fix is \
+only in them. Searching for other issues and reading the issue thread are not available in this \
+evaluation.
 """
 
 Runner = Callable[..., subprocess.CompletedProcess]
