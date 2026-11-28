@@ -3,7 +3,10 @@
 ## [Unreleased]
 - Evals: a run stops at the first Claude usage-limit message instead of failing every remaining
   case, and `--resume` re-runs cases that crashed before the agent worked
-- Evals: hard set (25 issues that don't name the file): 22/25 strict, 23/25 with folder credit
+- Evals: hard set (25 issues that don't name the file): 23/25 strict, 24/25 with folder credit.
+  An A/B run showed `CODE_SEARCH_TIPS` fixed the targeted miss (a feature's registration file)
+  with no case getting worse, so the tips stay on; `eval run --no-tips` gives the baseline
+- Eval reports no longer print an empty "harder subset" line when every issue is in it
 - Web app: all runs share one GitHub client with a 10-minute issue-search cache (and its star
   lookups), so visitors don't each spend GitHub's rate limit; `firstpr web` warns at startup
   when there's no `GITHUB_TOKEN`

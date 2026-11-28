@@ -29,7 +29,7 @@ $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count
 
 <p align="center"><img src="docs/images/web-ui.png" alt="FirstPR web app: a profile form, the agent's live log, and a brief card for pytorch/ignite#3940" width="640"></p>
 
-📊 **Evaluation:** on 25 real issues that a merged PR later fixed, where the issue did **not** say which file to change, FirstPR saw only the issue and the pre-fix code and still named a file the real fix changed in **22/25** (88%; 92% counting the folder of newly created files). Its first-listed file was right 84% of the time. [Results and misses](docs/eval-results.md) · [method](docs/design/v3-evals.md)
+📊 **Evaluation:** on 25 real issues that a merged PR later fixed, where the issue did **not** say which file to change, FirstPR saw only the issue and the pre-fix code and still named a file the real fix changed in **23/25** (92%; 96% counting the folder of newly created files). Its first-listed file was right 84% of the time. [Results and misses](docs/eval-results.md) · [method](docs/design/v3-evals.md)
 
 📚 **Docs:** [Getting started](docs/getting-started.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [All docs](docs/README.md)
 

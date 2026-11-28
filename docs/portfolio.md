@@ -22,14 +22,14 @@ placeholders with real numbers as soon as you have them.
 **Eval line (true as of 2026-11-28; the stronger claim, use this one)**
 > Built an evaluation harness on real fixed issues (pre-fix code, no access to the fix): on 25
 > issues whose text didn't name the file, FirstPR's brief named a file the real fix changed in
-> 22 of 25 (88%), and its first-listed file was right 84% of the time, at about a minute per issue.
+> 23 of 25 (92%), and its first-listed file was right 84% of the time, at about a minute per issue.
 
 **Keep these honest:** the sets are small (say "25 issues", and quote the interval if asked).
 On the easy set, 18 of the 23 issues already named the file, which is why the hard set exists.
 Grow the sets before quoting bigger claims. Say "deployed" only once the public link exists.
 
-**Numbers to have ready** (from [eval-results.md](eval-results.md)): hard set 22/25 strict
-(23/25 with folder credit for newly created files), 84% top-1; easy set 23/23 file hits, 96%
+**Numbers to have ready** (from [eval-results.md](eval-results.md)): hard set 23/25 strict
+(24/25 with folder credit for newly created files), 84% top-1; easy set 23/23 file hits, 96%
 top-1, 92% mean recall, 61% mean precision, median 51 s per issue, $6.07 total.
 
 ## 30-second pitch

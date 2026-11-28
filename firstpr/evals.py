@@ -555,16 +555,28 @@ def render_markdown(result: dict) -> str:
     pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
     cost = "n/a" if s["total_cost_usd"] is None else f"${s['total_cost_usd']:.2f}"
     dur = "n/a" if s["median_duration_s"] is None else f"{s['median_duration_s']:.0f}s"
+    named = s["cases"] - s["unnamed_cases"]
+    if s["unnamed_cases"] == 0:
+        subset = "Every issue here already named a file to change in its text."
+    elif named == 0:
+        subset = (
+            "None of these issues name the file to change, "
+            "so every hit came from searching the code."
+        )
+    else:
+        subset = (
+            f"**Harder subset, where the issue text doesn't name the file: "
+            f"{pct(s['unnamed_hit_rate'])}** ({s['unnamed_hit']}/{s['unnamed_cases']}; 95% CI "
+            f"{pct(s['unnamed_hit_ci95'][0])}–{pct(s['unnamed_hit_ci95'][1])}). On the other "
+            f"{named} issues the description already pointed at the file."
+        )
     lines = [
         "# FirstPR eval results",
         "",
         f"**File hit rate: {pct(s['file_hit_rate'])}** ({s['file_hit']}/{s['cases']} issues; "
         f"95% CI {pct(lo)}–{pct(hi)}): the brief named at least one file the real fix changed.",
         "",
-        f"**Harder subset, where the issue text doesn't name the file: "
-        f"{pct(s['unnamed_hit_rate'])}** ({s['unnamed_hit']}/{s['unnamed_cases']}; 95% CI "
-        f"{pct(s['unnamed_hit_ci95'][0])}–{pct(s['unnamed_hit_ci95'][1])}). On the other "
-        f"{s['cases'] - s['unnamed_cases']} issues the description already pointed at the file.",
+        subset,
         "",
         "| Metric | Value |",
         "|---|---|",
