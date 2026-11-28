@@ -285,6 +285,12 @@ stop.addEventListener("click", async () => {
   try { await fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }); } finally { stop.disabled = false; }
 });
 
+$("how-toggle").addEventListener("click", (e) => {
+  const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+  $("how").hidden = !open;
+});
+
 for (const chip of document.querySelectorAll(".chip")) {
   chip.addEventListener("click", () => {
     $("profile").value = chip.dataset.profile || "";

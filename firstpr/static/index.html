@@ -107,17 +107,16 @@
     text-wrap: pretty;
   }
 
-  .how { margin-top: 40px; }
-  .how summary {
-    display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none;
-    font-size: .8125rem; color: var(--text-3);
-  }
-  .how summary::-webkit-details-marker { display: none; }
-  .how summary::after { content: "+"; font-size: .9rem; line-height: 1; }
-  .how[open] summary::after { content: "\2212"; }
-  .how summary:hover { color: var(--text-2); }
-  .how .steps { margin-top: 16px; }
+  .how { margin-top: 32px; }
   .has-run .how { display: none; }
+  .how-toggle {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+    background: none; border: 0; padding: 6px 2px; cursor: pointer;
+    font: inherit; font-size: .8125rem; color: var(--text-3);
+  }
+  .how-toggle::after { content: "+"; font-size: .9rem; line-height: 1; }
+  .how-toggle[aria-expanded="true"]::after { content: "\2212"; }
+  .how-toggle:hover { color: var(--text-2); }
   .steps {
     list-style: none; margin: 0; padding: 0;
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
@@ -300,11 +299,16 @@
     .brief-actions { padding: 14px 20px; }
   }
 
+  /* Footer sits at the bottom of the window like a credit line, however short the page is. */
+  body { min-height: 100vh; display: flex; flex-direction: column; }
+  main { flex: 1 0 auto; width: 100%; }
   footer {
-    max-width: 720px; margin: 0 auto; padding: 0 24px 48px; font-size: .8125rem; color: var(--text-3);
-    display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between;
+    width: 100%; padding: 24px 32px; font-size: .75rem; color: var(--text-3);
+    display: flex; flex-wrap: wrap; gap: 4px 24px; justify-content: space-between;
   }
-  footer a { color: var(--text-2); }
+  footer a { color: var(--text-3); }
+  footer a:hover { color: var(--text-2); }
+  @media (max-width: 560px) { footer { padding: 20px 16px; } }
 </style>
 </head>
 <body>
@@ -345,18 +349,18 @@
     <button type="button" class="chip" data-profile="Student, new to open source, curious about Rust" data-language="rust">Student learning Rust</button>
     <button type="button" class="chip" data-profile="Comfortable with Python, used Flask once, likes writing docs and tests" data-language="python">Python, some Flask</button>
     <button type="button" class="chip" data-profile="Frontend developer, knows React and CSS, wants a small UI fix" data-language="typescript">React and CSS</button>
+    <button type="button" id="how-toggle" class="how-toggle" aria-expanded="false" aria-controls="how">How it works</button>
   </div>
 
   <div id="msg" class="msg" role="status"></div>
 
-  <details class="how">
-    <summary>How it works</summary>
+  <section id="how" class="how" aria-label="How it works" hidden>
     <ol class="steps">
       <li><span class="num">01</span><div><strong>Search</strong><span class="d">Open, unclaimed issues that match your skills.</span></div></li>
       <li><span class="num">02</span><div><strong>Verify</strong><span class="d">Reads the thread and the code. Drops stale, claimed or already-fixed work.</span></div></li>
       <li><span class="num">03</span><div><strong>Brief</strong><span class="d">Which files to open, how to run it, and where to start.</span></div></li>
     </ol>
-  </details>
+  </section>
 
   <section id="progress" class="section" hidden>
     <div class="section-head">
