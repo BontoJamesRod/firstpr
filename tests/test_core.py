@@ -242,3 +242,64 @@ def test_tools_wrap_errors_and_collect_briefs(ws):
     )
     assert "Brief #1" in msg and briefs[0].difficulty == 5
     assert "`src/app.py`" in briefs[0].to_markdown()
+
+
+def test_run_agent_enables_prompt_caching(monkeypatch, tmp_path):
+    # The static prefix (tools + system) gets an explicit breakpoint and the conversation tail
+    # uses automatic caching; cache reads and writes both land in the cost estimate.
+    from types import SimpleNamespace
+
+    from firstpr.agent import SYSTEM_PROMPT, run_agent
+
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+    captured = {}
+    final = SimpleNamespace(
+        stop_reason="end_turn",
+        content=[SimpleNamespace(type="text", text="done")],
+        usage=SimpleNamespace(
+            input_tokens=10,
+            output_tokens=5,
+            cache_read_input_tokens=1000,
+            cache_creation_input_tokens=200,
+        ),
+    )
+
+    def tool_runner(**kwargs):
+        captured.update(kwargs)
+        return iter([final])
+
+    client = SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(tool_runner=tool_runner))
+    )
+    briefs, summary, usage = run_agent(
+        "beginner",
+        workspace_dir=str(tmp_path),
+        client=client,
+        use_sandbox=False,
+        log=lambda _: None,
+    )
+    assert summary == "done" and briefs == []
+    assert captured["cache_control"] == {"type": "ephemeral"}
+    assert captured["system"] == [
+        {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
+    ]
+    assert usage.cache_read_tokens == 1000 and usage.cache_write_tokens == 200
+    assert abs(usage.cost_usd - (10 * 4 + 5 * 20 + 1000 * 0.2 + 200 * 5) / 1e6) < 1e-12
+
+
+def test_find_dry_run_needs_no_key(monkeypatch, tmp_path, capsys):
+
+    from firstpr import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("FIRSTPR_MEMORY", "off")
+    monkeypatch.setattr("firstpr.sandbox.Sandbox.available", staticmethod(lambda: False))
+    real_client = cli.GitHubClient
+    monkeypatch.setattr(
+        cli, "GitHubClient", lambda: real_client(token="", transport=_fake_github({"a/big": 500}))
+    )
+    assert cli.main(["find", "--profile", "beginner", "--language", "python", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "no tokens spent" in out and "Developer profile: beginner" in out
+    assert "language:python" in out and "a/big#1" in out

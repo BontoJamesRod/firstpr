@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- **Prompt caching** in `firstpr find`: one cache breakpoint after the tools and system prompt,
+  plus automatic caching of the growing conversation, so each turn re-reads earlier turns at
+  the cache price. The cost line now counts cache reads and writes
+- `firstpr find --dry-run` shows the task, sandbox and memory status, and a preview of matching
+  issues, without calling Claude or needing an API key
 - **Memory:** FirstPR remembers issues it briefed (and ones you mark taken or rejected with
   `firstpr memory mark`), flags them in search results so the agent skips them, and lists them
   with `firstpr memory list`. Off in eval mode; `FIRSTPR_MEMORY=off` disables it

@@ -185,6 +185,7 @@ folder whenever you like.
 | `--max-iterations` | 40 | Hard cap on agent turns, a safety limit on cost |
 | `--workspace` | `~/.firstpr/workspaces` | Where repos get cloned. Kept short on purpose: Windows paths over 260 characters break clones |
 | `--out` | `briefs` | Where briefs get written |
+| `--dry-run` | off | Show the task and preview matching issues, without calling Claude (no API key needed) |
 
 ### `firstpr mcp` and `firstpr setup-claude`
 | Command | Meaning |
@@ -231,8 +232,9 @@ firstpr eval score evals/runs/<run>    # re-score a run; writes results.md
 ## Cost and time
 
 One `find --count 3` run usually takes **2–6 minutes** and a few dozen tool calls. Its cost
-depends on how much code the agent reads. Start with `--count 1 --effort medium` while you
-experiment, and check the usage page at console.anthropic.com.
+depends on how much code the agent reads. Prompt caching is on, so later turns re-read the
+conversation at a fraction of the input price. Try `--dry-run` first (free), then start with
+`--count 1 --effort medium` while you experiment, and check the usage page at console.anthropic.com.
 
 ## Troubleshooting
 

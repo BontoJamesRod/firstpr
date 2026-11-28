@@ -18,8 +18,9 @@ from .sandbox import Sandbox, SandboxError
 from .workspace import Workspace, WorkspaceError
 
 MODEL = "claude-opus-5-5"
-# USD per million tokens for MODEL (input, output, cache read). Used only for the cost estimate.
-PRICE_PER_MTOK = (4.00, 20.00, 0.20)
+# USD per million tokens for MODEL (input, output, cache read, cache write with the 5-minute TTL).
+# Used only for the cost estimate.
+PRICE_PER_MTOK = (4.00, 20.00, 0.20, 5.00)
 
 
 @dataclass
@@ -27,6 +28,7 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     turns: int = 0
 
     def add(self, usage) -> None:
@@ -34,17 +36,22 @@ class Usage:
         self.input_tokens += getattr(usage, "input_tokens", 0) or 0
         self.output_tokens += getattr(usage, "output_tokens", 0) or 0
         self.cache_read_tokens += getattr(usage, "cache_read_input_tokens", 0) or 0
+        self.cache_write_tokens += getattr(usage, "cache_creation_input_tokens", 0) or 0
 
     @property
     def cost_usd(self) -> float:
-        p_in, p_out, p_cache = PRICE_PER_MTOK
+        p_in, p_out, p_read, p_write = PRICE_PER_MTOK
         return (
-            self.input_tokens * p_in + self.output_tokens * p_out + self.cache_read_tokens * p_cache
+            self.input_tokens * p_in
+            + self.output_tokens * p_out
+            + self.cache_read_tokens * p_read
+            + self.cache_write_tokens * p_write
         ) / 1_000_000
 
     def __str__(self) -> str:
         return (
             f"{self.turns} turns · {self.input_tokens:,} in / {self.output_tokens:,} out tokens"
+            f" · {self.cache_read_tokens:,} cached"
             f" · ~${self.cost_usd:.2f} (estimate)"
         )
 
@@ -428,7 +435,11 @@ def run_agent(
     runner = client.beta.messages.tool_runner(
         model=MODEL,
         max_tokens=16000,
-        system=SYSTEM_PROMPT,
+        # Caching: an explicit breakpoint after the static prefix (tools + system prompt, which
+        # render in that order), plus top-level automatic caching that moves forward with the
+        # conversation, so each turn re-reads earlier turns from cache instead of paying full price.
+        system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+        cache_control={"type": "ephemeral"},
         tools=tools,
         messages=[{"role": "user", "content": task}],
         thinking={"type": "adaptive"},

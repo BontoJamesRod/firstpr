@@ -38,6 +38,16 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 010: Cache the prefix, and let the cache follow the conversation
+**Decision:** In `firstpr find`, put an explicit cache breakpoint on the system prompt (which
+also covers the tools, since they render first) and turn on top-level automatic caching.
+**Why:** An agent loop resends the whole conversation every turn. Without caching, a 30-turn
+run pays full input price for the same early turns 30 times. Cache reads cost 5% of the input
+price; writes cost 1.25x once.
+**Keep it working:** the system prompt and tool list must stay byte-identical within a run.
+Don't put timestamps or per-run values in `SYSTEM_PROMPT`; put them in the first user message.
+Check `cache_read_tokens` in the cost line: if it stays 0, something in the prefix is changing.
+
 ## 009: Evaluate against real fixes, through Claude Code
 **Decision:** Score briefs against issues that a merged PR already fixed: does the brief name a
 file the fix changed? Run the agent through `claude -p` (headless Claude Code).

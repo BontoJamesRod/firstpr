@@ -38,9 +38,9 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 
 ## Quality-of-life
 - [x] Load `.env` automatically (`python-dotenv`)
-- [ ] `--dry-run` that shows the search queries without spending API tokens
+- [x] `--dry-run` that shows the task and previews matching issues without spending API tokens
 - [x] Print token usage and estimated cost at the end of each run
-- [ ] Prompt caching on the system prompt and tools, for cheaper long runs
+- [x] Prompt caching on the system prompt, tools and conversation, for cheaper long runs
 
 ## v2: web app
 - [ ] FastAPI backend that runs the agent and streams progress lines (Server-Sent Events)

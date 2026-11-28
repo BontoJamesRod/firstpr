@@ -22,7 +22,38 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
 
 
+def cmd_find_dry_run(args: argparse.Namespace) -> int:
+    """Show what a run would start with, and preview candidates, without calling Claude."""
+    from .agent import build_task
+    from .memory import Memory, enabled_by_env
+    from .sandbox import Sandbox
+
+    sandbox_on = not args.no_sandbox and Sandbox.available()
+    print("Dry run: no Claude API calls, no tokens spent.\n")
+    print(f"🐳 Docker sandbox: {'on' if sandbox_on else 'off (read-only verification)'}")
+    if enabled_by_env():
+        print(f"🧠 Memory: on ({len(Memory().all())} remembered issue(s))")
+    else:
+        print("🧠 Memory: off")
+    print(f"\nTask the agent would receive:\n{build_task(args.profile, args.count, args.language)}")
+
+    q = build_query("", args.language or None)
+    print(f"\nStarting search (the agent writes its own follow-up queries):\n  {q}\n")
+    try:
+        issues = GitHubClient().search_issues(q, limit=5)
+    except httpx.HTTPError as e:
+        print(f"GitHub search failed: {e}", file=sys.stderr)
+        return 1
+    for issue in issues:
+        print(f"  {issue.repo}#{issue.number}  {issue.title}\n    {issue.url}")
+    if not issues:
+        print("  (no matches)")
+    return 0
+
+
 def cmd_find(args: argparse.Namespace) -> int:
+    if args.dry_run:
+        return cmd_find_dry_run(args)
     key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not key or key.endswith("..."):
         print(
@@ -226,6 +257,11 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--out", default="briefs", help="where briefs get written")
     f.add_argument(
         "--no-sandbox", action="store_true", help="never run project code, even if Docker is up"
+    )
+    f.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show the task and preview matching issues without calling Claude (no API key needed)",
     )
     f.set_defaults(func=cmd_find)
 
