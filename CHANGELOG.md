@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-11-28
+- **MIT license**; package metadata (license, URLs, classifiers) and `firstpr --version`
+- Docs polish: a full docs index, the architecture doc covers free-model providers, the
+  merged-fix check and `evals.py` (and its decision flowchart draws correctly again), getting
+  started covers free keys and their errors, decision 014 records the merged-fix check
+- Web app: tab icon and link-preview text
 - **Web app redesign:** a calm, white, type-led page: serif headline, one composer box with
   language and brief-count controls, example profiles, a labelled activity timeline with a timer,
   and brief cards with difficulty dots, a verification tag, inline code and an Open-the-issue

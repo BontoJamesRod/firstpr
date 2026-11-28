@@ -80,7 +80,7 @@ the web demo; then let the eval drive prompt changes instead of intuition. See t
 [roadmap](roadmap.md).
 
 ## Show, don't tell
-- [x] A screenshot of the web app in the README (replaying a real brief)
+- [x] Screenshots of the web app and a real brief card in the README
 - [ ] A GIF of a real live run at the top of the README
 - [x] Real briefs in `docs/examples/` (three, one sandbox-verified)
 - [x] A live demo link (v2): https://firstpr.onrender.com, running at $0 on a free model

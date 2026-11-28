@@ -10,6 +10,7 @@
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
 ![MCP server](https://img.shields.io/badge/MCP-server-6f42c1)
 ![Runs free](https://img.shields.io/badge/runs%20on-free%20models-3b6a51)
+[![MIT license](https://img.shields.io/badge/license-MIT-57554f)](LICENSE)
 
 <img src="docs/images/web-ui.jpg" alt="FirstPR web app: a serif headline, a short intro, a profile box with language and brief-count options, and example profiles" width="820">
 
@@ -111,3 +112,7 @@ firstpr/
 136 offline tests run on Ubuntu and Windows in CI. Design decisions are written down in [docs/decisions.md](docs/decisions.md); the [roadmap](docs/roadmap.md) tracks what's next (a 100+ issue eval set is the big one).
 
 **Built with** Python · Claude API (tool runner, adaptive thinking) · OpenAI-compatible tool calling · Model Context Protocol · FastAPI + Server-Sent Events · Docker · GitHub REST API
+
+## License
+
+[MIT](LICENSE) © BontoJamesRod. Contributions welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).

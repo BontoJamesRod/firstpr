@@ -20,9 +20,9 @@ flowchart LR
     B --> U
 ```
 
-## Two brains, one toolbox
+## Three brains, one toolbox
 
-The tools (seven, plus `run_command` when Docker is running) are defined **once** (`make_tools()` in `agent.py`) and served two ways:
+The tools (seven, plus `run_command` when Docker is running) are defined **once** (`make_tools()` in `agent.py`) and driven three ways:
 
 ```mermaid
 flowchart TB
@@ -35,8 +35,12 @@ flowchart TB
     subgraph B["Backend B: Claude API (pay per token)"]
         R[agent.py run_agent<br/>SDK tool runner] <-->|HTTPS| API[Claude API]
     end
+    subgraph C["Backend C: free models (Gemini, Groq, OpenRouter)"]
+        P[providers.py run_loop<br/>OpenAI-compatible] <-->|HTTPS| FREE[chat/completions]
+    end
     M --> tools
     R --> tools
+    P --> tools
 ```
 
 - **Backend A:** `mcp_server.py` registers each tool's original Python function with
@@ -46,6 +50,12 @@ flowchart TB
   system prompt is exposed as the MCP prompt `find_issues` and as the server's instructions.
   Briefs are written to disk the moment they're submitted.
 - **Backend B:** the SDK tool runner drives the loop described below.
+- **Backend C:** `providers.py` runs the same loop over any OpenAI-compatible API, so free-tier
+  keys work (`run_agent(provider="groq")`). Each `@beta_tool`'s name, docstring and JSON schema
+  map directly onto an OpenAI function. Free tiers are small, so a `ContextBudget` keeps every
+  request under the provider's token limit by replacing older tool results with a short note;
+  429s are retried with `Retry-After`; the model is picked from the provider's live model list.
+  See [decision 013](decisions.md).
 
 ## The agent loop (backend B)
 
@@ -77,7 +87,9 @@ What a typical run looks like as decisions:
 flowchart TD
     S[Search issues] --> P{Promising<br/>candidates?}
     P -- no --> R[Refine query:<br/>other keywords / labels] --> S
-    P -- yes --> RI{read_issue:<br/>already claimed?}
+    P -- yes --> RI{read_issue:<br/>claimed or fixed?}
+    RI -- yes --> D
+    RI -- no --> CL[clone_repo]
     CL --> E[Explore: README, CONTRIBUTING,<br/>grep for the code the issue mentions]
     E --> V{Issue holds up?}
     V -- "vague / already fixed /<br/>too big / poor fit" --> D[Drop it, note why] --> N
@@ -95,6 +107,8 @@ flowchart TD
 | `firstpr/web.py` | v2 web app: starts runs in threads, streams events over SSE, enforces cost and rate limits | `agent`, browsers |
 | `firstpr/static/` | The web page (`index.html`) and its script (`app.js`) | `web` |
 | `firstpr/agent.py` | System prompt, the tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace`, `sandbox` |
+| `firstpr/providers.py` | The OpenAI-compatible loop for free models: provider and model choice, retries, context budget | Gemini / Groq / OpenRouter APIs |
+| `firstpr/evals.py` | Builds the eval dataset from fixed issues, runs it through `claude -p`, scores briefs | GitHub, Claude Code CLI |
 | `firstpr/mcp_server.py` | Serves the same tools and prompt over MCP; writes briefs as they arrive | `agent`, MCP clients |
 | `firstpr/memory.py` | Remembers briefed / taken / rejected issues; marks them in search results | `~/.firstpr/memory.json` |
 | `firstpr/sandbox.py` | Per-repo Docker containers: start, run with timeout, network on/off, cleanup | `docker` CLI |
@@ -131,6 +145,8 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 | Model output or issue text injects HTML into the page | Rendered with `textContent` only; CSP `default-src 'self'`; issue links only to github.com | `static/app.js`, `web.py` |
 | Brief cites files that don't exist (hallucinated or mistyped paths) | Each `relevant_files` path must exist in the clone or be marked `(new)`; otherwise `submit_brief` returns a `ToolError` and the model fixes it | `missing_paths` in `agent.py` |
 | Brief links a made-up or wrong issue, or repeats one | `issue_url` must be a github.com issue in the brief's repo; one brief per issue per run | `submit_brief` |
+| Brief sends a beginner to work that's already done (fix merged, issue left open) | GitHub is asked for merged PRs that reference the issue; the brief must name each one and say what's left, or it's rejected. Off in eval mode, where it would leak the fix | `merged_prs_not_mentioned` in `agent.py` |
+| A free model's small token limit (Groq: 8,000/min) makes requests fail | Older tool results are trimmed to a note, big results capped, the reply size reserved; a "too large" error trims harder and retries | `ContextBudget` in `providers.py` |
 | A tool fails | `ToolError` → returned as `is_error` so the model can recover instead of crashing | `guard()` in `agent.py` |
 | Model refuses a step | Server-side fallback to another model (`fallbacks="default"`) | `run_agent` |
 | Agent runs untrusted code | Only inside a Docker container: repo copied in (no mounts), no network unless `network=true`, all capabilities dropped, CPU/RAM/process limits, per-command kill timeout, self-removing after 30 min | `sandbox.py`, [v1 design](design/v1-docker-sandbox.md) |
@@ -144,6 +160,12 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 
 Things this model **rejects**: `budget_tokens`, `temperature`/`top_p`, a forced `tool_choice`,
 and assistant-message prefill. Don't add them.
+
+**Free providers** (backend C) use the provider's defaults instead: no thinking or effort
+settings, except `reasoning_effort="low"` for `gpt-oss` models under a small token budget, whose
+hidden reasoning otherwise eats the reply allowance. The model comes from the provider's live
+list (Groq prefers `gpt-oss-120b`; Gemini the newest stable "flash"), overridable with
+`--model` or `FIRSTPR_MODEL`.
 
 ## Data model: `Brief`
 

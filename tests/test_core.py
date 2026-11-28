@@ -585,3 +585,13 @@ def test_fixed_check_never_blocks_on_github_trouble_or_in_eval_mode(ws):
     tools = {t.name: t for t in make_tools(gh, ws, [], print, check_fixed=False)}
     tools["submit_brief"].call(_brief_args())  # eval mode: never even asks (would leak the fix)
     assert gh.asked == []
+
+
+def test_version_flag(capsys):
+    from firstpr import __version__
+    from firstpr.cli import main
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.strip() == f"firstpr {__version__}"

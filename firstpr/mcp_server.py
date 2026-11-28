@@ -1,6 +1,6 @@
 """FirstPR as an MCP server.
 
-Exposes the same six tools the API agent uses, so any MCP client (Claude Code, Claude
+Exposes the same seven tools the API agent uses, so any MCP client (Claude Code, Claude
 Desktop, ...) can be the "brain". With Claude Code this runs on your Claude subscription,
 with no API key needed.
 

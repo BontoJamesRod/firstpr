@@ -288,7 +288,10 @@ def drop_placeholder_secrets() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import __version__
+
     p = argparse.ArgumentParser(prog="firstpr", description=__doc__)
+    p.add_argument("--version", action="version", version=f"firstpr {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     f = sub.add_parser("find", help="run the agent to find and brief issues for you")

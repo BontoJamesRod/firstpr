@@ -38,6 +38,19 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 014: Reject briefs that ignore a merged fix
+**Decision:** Before accepting a brief, `submit_brief` asks GitHub for merged pull requests that
+reference the issue. If there are any, the brief must name each one (and say what's left), or
+it's rejected and the model has to drop the issue.
+**Why:** Found on the live demo: a free model briefed `CurvineIO/curvine#2149`, whose fix (PR
+#2179) had been merged two weeks earlier without anyone closing the issue. Sending a beginner to
+finished work is the worst thing a brief can do, and a prompt rule depends on the model noticing.
+A code check doesn't.
+**Why not reject outright:** umbrella issues stay open after one part is merged (like
+`pytorch/ignite#3940`). Naming the PR shows the model saw it and explains what remains.
+**Trade-offs:** one GitHub request per brief. Skipped in eval mode, where every issue has a merged
+fix by construction and the lookup would leak it, and never blocks when GitHub can't answer.
+
 ## 013: A second agent loop for free-tier providers
 **Decision:** Add an OpenAI-compatible loop (`providers.py`, plain httpx) next to the Claude
 tool runner, so `find` and `web` run on Gemini, Groq or OpenRouter keys.

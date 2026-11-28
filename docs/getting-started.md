@@ -53,8 +53,8 @@ pip install -e ".[dev]"
 ```bash
 pytest -q
 ```
-Expected: `12 passed` (on Windows, `11 passed, 1 skipped`, because the symlink test needs
-Developer Mode).
+Expected: everything passes, with a skip or two: the symlink test needs Developer Mode on
+Windows, and the real-Docker test needs Docker running. No network or API key is used.
 
 ```bash
 firstpr search docs --language python --limit 5
@@ -262,18 +262,26 @@ firstpr eval score evals/runs/<run>    # re-score a run; writes results.md
   run `gh auth login` once (or set `GITHUB_TOKEN`) for 5,000/hour. `--append` adds to the dataset.
 - `eval run` needs the Claude Code CLI logged in (step 4A). Each case takes a few minutes and uses
   subscription usage, so start with `--limit 5`. `--resume <run folder>` continues a stopped run.
+
 ## Cost and time
 
-One `find --count 3` run usually takes **2–6 minutes** and a few dozen tool calls. Its cost
-depends on how much code the agent reads. Prompt caching is on, so later turns re-read the
-conversation at a fraction of the input price. Try `--dry-run` first (free), then start with
-`--count 1 --effort medium` while you experiment, and check the usage page at console.anthropic.com.
+**Free keys (Gemini, Groq):** $0, but rate-limited. On Groq's free tier a run takes roughly
+10–20 minutes, because each request must fit in 8,000 tokens per minute; FirstPR trims older
+tool results and waits out the limit by itself.
+
+**Claude API key:** one `find --count 3` run usually takes **2–6 minutes** and a few dozen tool
+calls. Its cost depends on how much code the agent reads. Prompt caching is on, so later turns
+re-read the conversation at a fraction of the input price. Try `--dry-run` first (free), then
+start with `--count 1 --effort medium`, and check the usage page at console.anthropic.com.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `ANTHROPIC_API_KEY is not set` / `AuthenticationError` | Put the key in `.env` in the folder you're running from, or set it in this terminal (step 3) |
+| `No API key found` / `AuthenticationError` | Put one key line in `.env` in the folder you're running from (step 3), with no quotes or spaces around `=` |
+| `The Gemini API free tier is not available for this project` | Google decides free-tier eligibility per project and doesn't say why. A new key in the same project won't help; use a Groq key instead (free) |
+| `rate limit` from Groq or Gemini | Free tiers cap requests per minute and per day. FirstPR retries by itself; if the daily cap is used up, try again tomorrow |
+| `model ... does not exist` | The provider retired the model. FirstPR picks from the live model list by default, so remove `FIRSTPR_MODEL` / `--model` if you set one |
 | `GitHub rejected GITHUB_TOKEN (401)` | The token in `.env` is wrong or expired. Fix it, or comment the line out |
 | `GitHub rate limit reached` | Without a token GitHub allows 60 requests/hour, and `read_issue` uses about 3 per issue. Wait for the reset time in the message, or set `GITHUB_TOKEN` in `.env` (5,000/hour). A fine-grained token with **public repositories, read-only** access and no other permissions is enough |
 | `clone timed out` | The repo is huge or the network is slow. The agent skips it and moves on |
