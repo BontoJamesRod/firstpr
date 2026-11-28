@@ -54,4 +54,4 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 2. GitHub Actions CI running pytest, plus a README badge.
 3. **v2:** web UI done (`firstpr web`); still needs a hosted deploy (Render/Fly.io + API key secret).
 4. **v3:** eval harness: verification rate, brief accuracy, cost per brief over 100+ issues.
-5. Memory: skip already-seen repos and issues; learn from accepted and rejected briefs.
+5. Memory: done (per-issue skip + per-repo feedback from taken/rejected marks).

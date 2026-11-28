@@ -91,6 +91,26 @@ class Memory:
         return found
 
 
+def repo_summary(entries: dict[str, dict], repo: str) -> str | None:
+    """The user's past decisions in one repo, e.g. 'you took 1 issue here before (familiar
+    codebase); you rejected 2 here'. None when there's nothing to say.
+
+    This is the feedback loop: taken issues mean the user already knows the codebase and its
+    maintainers; rejections mean the repo (or its kind of work) didn't suit them.
+    """
+    prefix = repo.lower() + "#"
+    counts = {"taken": 0, "rejected": 0}
+    for issue_id, entry in entries.items():
+        if issue_id.startswith(prefix) and entry.get("status") in counts:
+            counts[entry["status"]] += 1
+    parts = []
+    if counts["taken"]:
+        parts.append(f"you took {counts['taken']} issue(s) here before (familiar codebase)")
+    if counts["rejected"]:
+        parts.append(f"you rejected {counts['rejected']} issue(s) here before")
+    return "; ".join(parts) or None
+
+
 def describe(entry: dict, now: datetime | None = None) -> str:
     """Human/agent-readable note, e.g. 'already briefed 2 days ago'."""
     when = ""

@@ -16,7 +16,7 @@ from anthropic import beta_tool
 from anthropic.lib.tools import ToolError
 
 from .github import GitHubClient, build_query
-from .memory import Memory, describe, enabled_by_env, issue_id_from_url
+from .memory import Memory, describe, enabled_by_env, issue_id_from_url, repo_summary
 from .sandbox import Sandbox, SandboxError
 from .workspace import Workspace, WorkspaceError
 
@@ -85,7 +85,9 @@ How to work:
 labels such as "good first issue" or "help wanted", languages) until you have a shortlist of \
 promising, recent, unassigned issues from active-looking repos. Results with a "memory:" line \
 were handled before: skip ones already briefed, taken or rejected unless the developer asked for \
-them by name.
+them by name. A "repo memory:" line shows the developer's past choices in that repo: favor repos \
+where they took work before (they know the codebase), and prefer other repos over ones where \
+they rejected issues, unless nothing better turns up.
 2. Before spending time on the code, call `read_issue` to read the full thread. Someone may \
 already have claimed it ("I'd like to work on this"), a maintainer may have narrowed or rejected \
 it, or an open pull request may already fix it. Drop issues whose work is taken. For umbrella \
@@ -270,11 +272,16 @@ def make_tools(
         blocks, n_known = [], 0
         for issue in issues:
             text = issue.short()
+            notes = []
             entry = known.get(f"{issue.repo}#{issue.number}".lower())
             if entry:
                 n_known += 1
+                notes.append(f"memory: {describe(entry)}")
+            elif repo_note := repo_summary(known, issue.repo):
+                notes.append(f"repo memory: {repo_note}")
+            if notes:
                 head, _, rest = text.partition("\n")
-                text = f"{head}\nmemory: {describe(entry)}\n{rest}"
+                text = "\n".join([head, *notes, rest])
             blocks.append(text)
         note = f"\n{n_known} of these were handled before (see 'memory:' lines)." if n_known else ""
         return f"query: {q}{stars_note}{note}\n\n" + "\n---\n".join(blocks)

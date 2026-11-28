@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- **Memory learns from feedback:** a new issue from a repo where you marked issues before shows
+  `repo memory: you took 1 issue(s) here before (familiar codebase); you rejected 2 ...`, and the
+  agent favors repos you worked in and steers away from ones you rejected
 - Fix: `firstpr find` saves each brief the moment it's submitted (shared `BriefWriter`, as in
   the MCP server), so a crash or Ctrl+C no longer loses briefs already paid for; it also reports
   what a failed run spent. Brief files are always written as UTF-8 (Windows' default encoding

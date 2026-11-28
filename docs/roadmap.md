@@ -64,4 +64,6 @@ Design: [design/v2-web-app.md](design/v2-web-app.md)
 
 ## Memory
 - [x] Remember issues already briefed, taken or rejected, and skip them ([design](design/memory.md))
-- [x] `firstpr memory mark <issue> taken|rejected` (ranking by feedback: later)
+- [x] `firstpr memory mark <issue> taken|rejected`
+- [x] Learn from feedback: search results note your past taken/rejected issues per repo, and the
+      agent favors familiar repos and avoids rejected ones

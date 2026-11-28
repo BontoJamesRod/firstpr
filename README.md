@@ -88,7 +88,7 @@ pytest
 - [ ] **v2:** deployed with a public demo link
 - [x] **v3:** an evaluation suite ([results](docs/eval-results.md)); growing it to 100+ issues next
 - [x] Memory: skip issues you've already seen, taken or rejected
-- [ ] Learn from the briefs you accept or reject
+- [x] Learn from the briefs you accept or reject (per-repo feedback in search results)
 
 Full roadmap: [docs/roadmap.md](docs/roadmap.md).
 
