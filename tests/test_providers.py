@@ -25,7 +25,7 @@ KEYS = ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_K
 
 @pytest.fixture(autouse=True)
 def no_keys(monkeypatch):
-    for k in (*KEYS, "FIRSTPR_PROVIDER", "FIRSTPR_MODEL"):
+    for k in (*KEYS, "FIRSTPR_PROVIDER", "FIRSTPR_MODEL", "FIRSTPR_CONTEXT_TOKENS"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -333,3 +333,82 @@ def test_groq_model_comes_from_the_live_list_not_a_hardcoded_name():
     assert client_for(fake, "groq").resolve_model(None) == "moonshotai/kimi-k2-instruct-0905"
     fake = FakeProvider([], models=["whisper-large-v3", "some/new-model-2"])
     assert client_for(fake, "groq").resolve_model(None) == "some/new-model-2"
+
+
+def test_small_context_budget_trims_old_tool_results_first():
+    from firstpr.providers import TRIMMED, ContextBudget
+
+    budget = ContextBudget(3000, output_tokens=500)
+    big = "x" * 4000
+    messages = [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "t"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "1"}]},
+        {"role": "tool", "tool_call_id": "1", "content": big},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "2"}]},
+        {"role": "tool", "tool_call_id": "2", "content": big},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "3"}]},
+        {"role": "tool", "tool_call_id": "3", "content": "newest result"},
+    ]
+    budget.fit(messages, [])
+    assert messages[3]["content"] == TRIMMED  # oldest goes first
+    assert messages[-1]["content"] == "newest result"  # what the model is working on stays
+    assert len(json.dumps(messages)) <= budget.prompt_chars
+    assert budget.cap_result("y" * 50_000).endswith("context limit]")
+
+
+def test_groq_requests_stay_under_the_free_tier_limit(monkeypatch):
+    sent: list[int] = []
+
+    class Recording(FakeProvider):
+        def __call__(self, request):
+            if request.url.path.endswith("/chat/completions"):
+                sent.append(len(request.content))
+            return super().__call__(request)
+
+    @beta_tool
+    def read_file(path: str) -> str:
+        """Read a file.
+
+        Args:
+            path: file path
+        """
+        return "code " * 20_000  # ~100 KB, far over the budget
+
+    calls = [reply(None, [tool_call("read_file", {"path": f"f{i}"}, f"c{i}")]) for i in range(5)]
+    fake = Recording([*calls, reply("done")])
+    logs: list[str] = []
+    text, _ = run_loop(
+        client_for(fake, "groq"), "openai/gpt-oss-120b", "sys", "task", [read_file], Usage(),
+        log=logs.append,
+    )  # fmt: skip
+    assert text == "done"
+    assert max(sent) < 8000 * 3  # chars; the budget keeps every request small
+    body = fake.bodies[-1]
+    assert body["max_tokens"] <= 2048 and body["reasoning_effort"] == "low"
+    assert any("small context limit" in line for line in logs)
+
+
+def test_request_too_large_is_trimmed_and_retried():
+    too_large = {
+        "error": {
+            "message": "Request too large for model `x` on tokens per minute (TPM): Limit 8000, Requested 8193"
+        }
+    }
+    fake = FakeProvider([httpx.Response(413, json=too_large), reply("ok")])
+    logs: list[str] = []
+    text, _ = run_loop(client_for(fake), "m", "s", "t", [add], Usage(), log=logs.append)
+    assert text == "ok" and any("too large" in line for line in logs)
+    assert fake.bodies[1]["max_tokens"] <= 2048
+
+
+def test_a_cut_off_reply_gets_a_nudge_instead_of_ending_the_run():
+    cut = {
+        "choices": [
+            {"message": {"role": "assistant", "content": "I will now"}, "finish_reason": "length"}
+        ]
+    }
+    fake = FakeProvider([cut, reply("Final summary.")])
+    text, _ = run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+    assert text == "Final summary."
+    assert "cut off" in fake.bodies[1]["messages"][-1]["content"]

@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+- Free providers with tiny limits (Groq's free tier: 8,000 tokens per minute) now work: each
+  request is kept under the limit by replacing older tool results with a short note (newest
+  kept), capping big results, and reserving a small reply; a "request too large" error trims
+  harder and retries; a reply cut off mid-sentence gets a nudge instead of ending the run.
+  `FIRSTPR_CONTEXT_TOKENS` overrides the limit. Groq's model now comes from its live list
+  (`llama-3.3-70b` was retired); the web page shows the provider's real error message
 - **Free API keys:** `firstpr find` and `firstpr web` also run on Gemini, Groq or OpenRouter
   through a second, OpenAI-compatible agent loop (`firstpr/providers.py`) that drives the same
   tools. The provider follows whichever key is in `.env` (`--provider` / `FIRSTPR_PROVIDER`

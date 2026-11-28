@@ -31,6 +31,9 @@ class Provider:
     # hard-coded: FirstPR lists the provider's live models and takes the first one matching
     # these patterns, in order, else falls back to pick_model's general rule.
     preferred: tuple[str, ...] = ()
+    # Max tokens one request may use (prompt + reply), when the provider's free tier is that
+    # small; None means no trimming. Groq's free tier: 8,000 tokens per minute per model.
+    context_tokens: int | None = None
 
 
 PROVIDERS = {
@@ -46,6 +49,7 @@ PROVIDERS = {
         "GROQ_API_KEY",
         "https://console.groq.com/keys",
         ("gpt-oss-120b", "kimi-k2", "llama-4-maverick", "gpt-oss-20b"),
+        8000,
     ),
     "openrouter": Provider(
         "openrouter",
@@ -299,6 +303,84 @@ def _clean(msg: dict) -> dict:
     return keep
 
 
+_TOO_LARGE = re.compile(
+    r"request too large|too many tokens|context length|context window|maximum context|"
+    r"reduce (the length|your message)",
+    re.I,
+)
+TRIMMED = (
+    "[older tool result removed to fit the model's context limit; "
+    "call the tool again if you need it]"
+)
+
+
+def _tokens_from_error(detail: str) -> int | None:
+    m = re.search(r"Limit (\d+)", detail)
+    return int(m.group(1)) if m else None
+
+
+class ContextBudget:
+    """Keeps each request under a provider's token limit (e.g. Groq's free tier allows 8,000
+    tokens per minute, and a single request counts in full). Old tool results are replaced
+    with a short note, oldest first; the latest results and the model's own messages stay.
+    Token counts are estimated from characters, conservatively."""
+
+    CHARS_PER_TOKEN = 3.0  # JSON and code tokenize densely; under-estimating is what fails
+
+    def __init__(self, tokens: int, output_tokens: int | None = None):
+        self.tokens = tokens
+        self.output_tokens = output_tokens or max(512, min(2048, tokens // 4))
+        self.factor = 1.0
+
+    @property
+    def prompt_chars(self) -> int:
+        return int((self.tokens - self.output_tokens - 300) * self.CHARS_PER_TOKEN * self.factor)
+
+    def shrink(self) -> None:
+        self.factor *= 0.75
+
+    def cap_result(self, text: str) -> str:
+        cap = max(800, self.prompt_chars // 3)
+        if len(text) <= cap:
+            return text
+        return text[:cap] + f"\n... [cut at {cap} characters to fit the model's context limit]"
+
+    @staticmethod
+    def _size(messages: list[dict], schemas) -> int:
+        return len(json.dumps(messages)) + len(json.dumps(schemas))
+
+    def fit(self, messages: list[dict], schemas) -> None:
+        limit = self.prompt_chars
+        if self._size(messages, schemas) <= limit:
+            return
+        # The newest round of tool results (after the last assistant message) is what the
+        # model is working on; trim everything older first, oldest first.
+        last_assistant = max(
+            (i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1
+        )
+        for i, m in enumerate(messages):
+            if self._size(messages, schemas) <= limit:
+                return
+            if m.get("role") == "tool" and i < last_assistant and m.get("content") != TRIMMED:
+                m["content"] = TRIMMED
+        # Still too big: cut the newest results down to share what's left.
+        newest = [m for m in messages[last_assistant + 1 :] if m.get("role") == "tool"]
+        if newest:
+            over = self._size(messages, schemas) - limit
+            if over > 0:
+                per = max(300, max(len(m["content"]) for m in newest) - over // len(newest))
+                for m in newest:
+                    if len(m["content"]) > per:
+                        m["content"] = m["content"][:per] + "\n... [cut to fit the context limit]"
+
+
+def context_budget(provider: Provider) -> ContextBudget | None:
+    """FIRSTPR_CONTEXT_TOKENS overrides the provider's default (0 turns trimming off)."""
+    raw = os.environ.get("FIRSTPR_CONTEXT_TOKENS", "").strip()
+    tokens = int(raw) if raw.isdigit() else provider.context_tokens
+    return ContextBudget(tokens) if tokens else None
+
+
 def run_loop(
     client: ChatClient,
     model: str,
@@ -319,23 +401,61 @@ def run_loop(
         {"role": "system", "content": system},
         {"role": "user", "content": task},
     ]
+    budget = context_budget(client.provider)
+    extra: dict = {}
+    if budget:
+        schemas = simplify_schema(schemas)  # every character counts against a small limit
+        extra["max_tokens"] = budget.output_tokens
+        if "gpt-oss" in model:
+            # its hidden reasoning counts against max_tokens; keep it short
+            extra["reasoning_effort"] = "low"
+        log(f"📏 small context limit ({budget.tokens:,} tokens): older tool results get trimmed")
     final_text = ""
-    simplified = False
+    cutoffs = 0
+    simplified = bool(budget)
     for _ in range(max_iterations):
-        try:
-            data = client.chat(model=model, messages=messages, tools=schemas)
-        except ProviderError as e:
-            # Some providers reject parts of standard JSON Schema; retry once without them.
-            if simplified or e.kind != "api" or not _SCHEMA_ERROR.search(e.detail):
-                raise
-            log("⚙️ provider rejected the tool schemas; retrying with simplified ones")
-            schemas, simplified = simplify_schema(schemas), True
-            data = client.chat(model=model, messages=messages, tools=schemas)
+        if budget:
+            budget.fit(messages, schemas)
+        data = None
+        for attempt in range(3):
+            try:
+                data = client.chat(model=model, messages=messages, tools=schemas, **extra)
+                break
+            except ProviderError as e:
+                if e.kind != "api" or attempt == 2:
+                    raise
+                if _TOO_LARGE.search(e.detail):
+                    # Our estimate was off for this tokenizer; squeeze harder and resend.
+                    budget = budget or ContextBudget(_tokens_from_error(e.detail) or 8000)
+                    budget.shrink()
+                    extra["max_tokens"] = budget.output_tokens
+                    log("📏 request too large for the model's limit; trimming more and retrying")
+                    budget.fit(messages, schemas)
+                elif not simplified and _SCHEMA_ERROR.search(e.detail):
+                    # Some providers reject parts of standard JSON Schema; retry without them.
+                    log("⚙️ provider rejected the tool schemas; retrying with simplified ones")
+                    schemas, simplified = simplify_schema(schemas), True
+                else:
+                    raise
         usage.add_openai(data.get("usage") or {})
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         calls = msg.get("tool_calls") or []
         text = (msg.get("content") or "").strip() if isinstance(msg.get("content"), str) else ""
+        if not calls and choice.get("finish_reason") == "length" and cutoffs < 2:
+            # The reply hit max_tokens before it finished; ask for a short one instead of
+            # treating a half-sentence as the final answer.
+            cutoffs += 1
+            if text:
+                messages.append({"role": "assistant", "content": text})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Your reply was cut off. Be brief: call the next tool, "
+                    "or give a two-sentence final summary.",
+                }
+            )
+            continue
         if not calls:
             return text, ""
         if text:
@@ -343,13 +463,10 @@ def run_loop(
         messages.append(_clean(msg))
         for call in calls:
             fn = call.get("function") or {}
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.get("id", ""),
-                    "content": _call_tool(by_name, fn.get("name", ""), fn.get("arguments")),
-                }
-            )
+            result = _call_tool(by_name, fn.get("name", ""), fn.get("arguments"))
+            if budget:
+                result = budget.cap_result(result)
+            messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})
         final_text = text
         if max_cost_usd is not None and usage.cost_usd >= max_cost_usd:
             return final_text, f"stopped at the ${max_cost_usd:.2f} cost cap"
