@@ -18,9 +18,10 @@ placeholders with real numbers as soon as you have them.
 > FirstPR: AI agent (Claude, MCP, Docker) that finds, sandbox-verifies and explains open-source
 > issues for first-time contributors.
 
-**After v3** (only once the eval has 20+ cases; the 3-case pilot is too small to quote)
-> ...evaluated on **N** real issues: names the files the eventual fix changed in **X%** of cases,
-> at **$Y** per brief.
+**Eval line (true as of 2026-11-28)**
+> Built an evaluation harness on real fixed issues (pre-fix code, no access to the fix): on 25
+> issues whose text didn't name the file, FirstPR's brief named a file the real fix changed in
+> 22 of 25 (88%), at about a minute per issue.
 
 ## 30-second pitch
 "New developers want to contribute to open source but don't know where to start, and 'good

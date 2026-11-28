@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- Evals: a run stops at the first Claude usage-limit message instead of failing every remaining
+  case, and `--resume` re-runs cases that crashed before the agent worked
+- Evals: hard set (25 issues that don't name the file): 22/25 strict, 23/25 with folder credit
 - **Memory:** FirstPR remembers issues it briefed (and ones you mark taken or rejected with
   `firstpr memory mark`), flags them in search results so the agent skips them, and lists them
   with `firstpr memory list`. Off in eval mode; `FIRSTPR_MEMORY=off` disables it

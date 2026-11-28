@@ -55,7 +55,9 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 - [x] `firstpr eval run`: agent briefs each issue on the pre-fix commit via Claude Code, with
       issue search and threads hidden so it can't look the answer up
 - [x] Metrics: **file-hit rate** with a 95% interval, top-1, recall, precision, time, cost
-- [ ] Grow the dataset to 100+ issues (needs a GitHub token: 60 requests/hour without one)
+- [x] Hard set: 25 issues that don't name the file (`--hard`); folder credit for created files
+- [ ] A/B: `CODE_SEARCH_TIPS` vs baseline on the hard set (stopped at the usage limit; resume)
+- [ ] Grow the dataset to 100+ issues
 - [x] Pilot results linked from the README ([docs/eval-results.md](eval-results.md)): 3/3
 
 **Done when:** the README shows real numbers, e.g. "names the right file in 72% of issues".

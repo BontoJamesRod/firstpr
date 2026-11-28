@@ -359,14 +359,40 @@ def run_eval(
     run_dir.mkdir(parents=True, exist_ok=True)
     save_dataset(cases, run_dir / "cases.jsonl")
     for i, case in enumerate(cases, 1):
-        if (run_dir / case_dir_name(case) / "meta.json").exists():
+        if case_is_done(run_dir, case):
             log(f"[{i}/{len(cases)}] {case.id}: already done, skipping")
             continue
         log(f"[{i}/{len(cases)}] {case.id} ...")
         meta = run_case(case, run_dir, sandbox=sandbox, runner=runner, model=model, tips=tips)
         status = "error" if meta.get("is_error") else "ok"
         log(f"    {status} in {meta['duration_s']}s")
+        if meta.get("is_error") and USAGE_LIMIT_RE.search(meta.get("agent_summary") or ""):
+            # Every later case would fail the same way within seconds; stop and let the user
+            # resume once the limit resets (resume re-runs this case, see case_is_done).
+            log(f"    stopping: {meta['agent_summary'].strip()[:160]}")
+            log(f"    resume later with: firstpr eval run --resume {run_dir}")
+            break
     return run_dir
+
+
+USAGE_LIMIT_RE = re.compile(
+    r"hit your .{0,20}limit|usage limit|rate limit|limit reached|resets \d", re.IGNORECASE
+)
+
+
+def case_is_done(run_dir: Path, case: EvalCase) -> bool:
+    """A case is done once the agent actually worked on it. Runs that crashed before that
+    (usage limit, auth, launch errors: error and no brief) are re-run on --resume."""
+    cdir = run_dir / case_dir_name(case)
+    meta_path = cdir / "meta.json"
+    if not meta_path.exists():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except ValueError:
+        return False
+    has_brief = any((cdir / "briefs").glob("*/briefs.json"))
+    return has_brief or not meta.get("is_error")
 
 
 # ---------------------------------------------------------------------------------------

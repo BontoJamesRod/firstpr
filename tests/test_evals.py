@@ -184,6 +184,32 @@ def test_folder_credit_only_for_files_the_fix_created():
     assert not s["hit"]
 
 
+def test_usage_limit_stops_the_run_and_resume_retries(tmp_path):
+    # Regression: after Claude's 5-hour limit, 21 cases each "failed" in 6s, and --resume would
+    # have skipped them forever because they had a meta.json.
+    from firstpr.evals import run_eval
+
+    calls = []
+
+    def limited(cmd, **kw):
+        calls.append(1)
+        out = {"is_error": True, "result": "You've hit your 5-hour limit · resets 9am"}
+        return subprocess.CompletedProcess(cmd, 1, json.dumps(out), "")
+
+    cases = [make_case(), make_case()]
+    cases[1].id = "acme/demo#8"
+    run = tmp_path / "run"
+    run_eval(cases, run, runner=limited, log=lambda _: None)
+    assert len(calls) == 1  # stopped after the first limit message
+
+    def works(cmd, **kw):
+        calls.append(2)
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": "ok"}), "")
+
+    run_eval(cases, run, runner=works, log=lambda _: None)
+    assert calls.count(2) == 2  # both re-run: the limited one and the never-started one
+
+
 def test_prompt_tips_switch(tmp_path):
     from firstpr.agent import CODE_SEARCH_TIPS, SYSTEM_PROMPT
 
