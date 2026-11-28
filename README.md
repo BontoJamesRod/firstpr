@@ -27,7 +27,7 @@ $ firstpr find --profile "beginner, comfortable with Python, some Flask" --count
 
 🌐 **Web app** (`firstpr web`):
 
-<p align="center"><img src="docs/images/web-ui.jpg" alt="FirstPR web app: a serif headline, a profile box with language and brief-count options, example profiles, and the three steps: search, verify, brief" width="720"></p>
+<p align="center"><img src="docs/images/web-ui.jpg" alt="FirstPR web app: a serif headline, a short intro, a profile box with language and brief-count options, and example profiles" width="720"></p>
 
 📊 **Evaluation:** on 25 real issues that a merged PR later fixed, where the issue did **not** say which file to change, FirstPR saw only the issue and the pre-fix code and still named a file the real fix changed in **23/25** (92%; 96% counting the folder of newly created files). Its first-listed file was right 84% of the time. [Results and misses](docs/eval-results.md) · [method](docs/design/v3-evals.md)
 

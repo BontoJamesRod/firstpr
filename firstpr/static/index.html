@@ -74,15 +74,13 @@
 
   /* ---------- Top bar ---------- */
   .topbar {
-    max-width: 1080px; margin: 0 auto; padding: 20px 24px;
+    padding: 20px 32px;
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
   }
   .brand {
     display: inline-flex; align-items: center; gap: 10px; text-decoration: none;
-    font-weight: 650; letter-spacing: -0.01em;
+    font-weight: 600; font-size: 1rem; letter-spacing: -0.01em;
   }
-  .brand svg { flex: none; }
-  .brand .dot { fill: var(--accent); }
   .topnav { display: flex; align-items: center; gap: 20px; font-size: .875rem; color: var(--text-2); }
   .topnav a { text-decoration: none; }
   .topnav a:hover { color: var(--text); }
@@ -100,20 +98,25 @@
   @media (max-width: 560px) { main { padding: 24px 16px 72px; } .topbar { padding: 16px; } }
 
   /* ---------- Hero ---------- */
-  .eyebrow {
-    margin: 0 0 16px; font-size: .8125rem; font-weight: 600; letter-spacing: .02em;
-    color: var(--accent);
-  }
   h1 {
     margin: 0; font: 400 clamp(2rem, 5.2vw, 2.875rem)/1.12 var(--serif);
     letter-spacing: -0.02em; text-wrap: balance;
   }
   .lede {
-    margin: 20px 0 0; max-width: 58ch; font-size: 1.0625rem; color: var(--text-2);
+    margin: 14px 0 0; max-width: 50ch; font-size: .9375rem; color: var(--text-2);
     text-wrap: pretty;
   }
 
-  .how { margin-top: 56px; }
+  .how { margin-top: 40px; }
+  .how summary {
+    display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none;
+    font-size: .8125rem; color: var(--text-3);
+  }
+  .how summary::-webkit-details-marker { display: none; }
+  .how summary::after { content: "+"; font-size: .9rem; line-height: 1; }
+  .how[open] summary::after { content: "\2212"; }
+  .how summary:hover { color: var(--text-2); }
+  .how .steps { margin-top: 16px; }
   .has-run .how { display: none; }
   .steps {
     list-style: none; margin: 0; padding: 0;
@@ -137,7 +140,7 @@
   }
   .composer:focus-within { border-color: var(--text-3); box-shadow: var(--shadow-lift); }
   .composer textarea {
-    display: block; width: 100%; min-height: 112px; resize: vertical; margin: 0;
+    display: block; width: 100%; min-height: 96px; resize: none; margin: 0;
     padding: 20px 20px 8px; border: 0; background: transparent; color: var(--text);
     font: inherit; font-size: 1rem; line-height: 1.55; outline: none;
   }
@@ -147,30 +150,30 @@
     padding: 8px 12px 12px 16px;
   }
   .field {
-    display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 4px 0 12px;
+    display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 2px 0 10px;
     border: 1px solid var(--line); border-radius: 999px; background: var(--sunken);
     font-size: .8125rem; color: var(--text-2);
   }
   .field label { white-space: nowrap; }
   .field input, .field select {
     border: 0; background: transparent; color: var(--text); font: inherit; font-size: .875rem;
-    height: 32px; outline: none; padding: 0 8px 0 0;
+    height: 28px; outline: none; padding: 0 8px 0 0; font-size: .8125rem;
   }
-  .field input { width: 112px; }
+  .field input { width: 96px; }
   .field input::placeholder { color: var(--text-3); }
   .field select { cursor: pointer; padding-right: 4px; }
   .spacer { flex: 1; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-    height: 40px; padding: 0 18px; border-radius: 999px; border: 1px solid transparent;
-    font: 600 .9375rem/1 var(--sans); cursor: pointer; text-decoration: none; white-space: nowrap;
+    height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid transparent;
+    font: 600 .8125rem/1 var(--sans); cursor: pointer; text-decoration: none; white-space: nowrap;
     transition: background-color .15s, opacity .15s, transform .05s;
   }
   .btn:active { transform: translateY(1px); }
   .btn-primary { background: var(--ink); color: var(--on-ink); }
   .btn-primary:hover { opacity: .88; }
   .btn-primary:disabled { opacity: .35; cursor: not-allowed; transform: none; }
-  .btn-quiet { background: var(--surface); color: var(--text); border-color: var(--line-2); height: 36px; padding: 0 14px; font-size: .875rem; }
+  .btn-quiet { background: var(--surface); color: var(--text); border-color: var(--line-2); height: 30px; padding: 0 12px; font-size: .8125rem; }
   .btn-quiet:hover { background: var(--sunken); }
   .btn-quiet:disabled { opacity: .5; cursor: not-allowed; }
   @media (max-width: 560px) {
@@ -179,8 +182,7 @@
     .btn-primary { width: 100%; }
   }
 
-  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; align-items: center; }
-  .examples-label { font-size: .8125rem; color: var(--text-3); margin-right: 4px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
   .chip {
     font: inherit; font-size: .8125rem; color: var(--text-2); background: transparent;
     border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer;
@@ -287,7 +289,7 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     padding: 16px 32px; background: var(--sunken); border-top: 1px solid var(--line);
   }
-  .brief-actions .btn-primary { height: 36px; padding: 0 16px; font-size: .875rem; }
+
   .brief-actions .link {
     font-size: .875rem; font-weight: 600; color: var(--text-2); text-decoration: none; padding: 0 8px;
   }
@@ -307,16 +309,7 @@
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="/" aria-label="FirstPR home">
-    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-      <rect x="0.5" y="0.5" width="25" height="25" rx="7.5" fill="none" stroke="currentColor" opacity=".18"/>
-      <circle cx="8.5" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
-      <circle cx="8.5" cy="18" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>
-      <circle class="dot" cx="17.5" cy="13" r="2.4"/>
-      <path d="M8.5 10.4v5.2M10.6 9.2c3 .4 4.6 1.6 5.2 2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-    </svg>
-    FirstPR
-  </a>
+  <a class="brand" href="/">FirstPR</a>
   <nav class="topnav">
     <span id="status" class="pill" aria-live="polite"></span>
     <a href="https://github.com/BontoJamesRod/firstpr" rel="noopener">GitHub</a>
@@ -325,12 +318,9 @@
 
 <main>
   <section class="hero">
-    <p class="eyebrow">For first-time open-source contributors</p>
     <h1>Find an issue worth your first pull request.</h1>
-    <p class="lede">Describe yourself in a sentence. An AI agent searches GitHub for beginner-friendly
-      issues, reads the real code behind each one, and writes you a starter brief for the ones that hold up.</p>
-
-
+    <p class="lede">Tell it about yourself. It finds beginner-friendly issues, checks them against
+      the real code, and writes you a starter brief.</p>
   </section>
 
   <form id="form" class="composer" autocomplete="off">
@@ -347,15 +337,11 @@
         <select id="count"><option>1</option><option>2</option><option>3</option></select>
       </div>
       <span class="spacer"></span>
-      <button id="go" class="btn btn-primary" type="submit">
-        Find my first PR
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
+      <button id="go" class="btn btn-primary" type="submit">Find my first PR</button>
     </div>
   </form>
 
   <div class="examples" aria-label="Example profiles">
-    <span class="examples-label">Try</span>
     <button type="button" class="chip" data-profile="Student, new to open source, curious about Rust" data-language="rust">Student learning Rust</button>
     <button type="button" class="chip" data-profile="Comfortable with Python, used Flask once, likes writing docs and tests" data-language="python">Python, some Flask</button>
     <button type="button" class="chip" data-profile="Frontend developer, knows React and CSS, wants a small UI fix" data-language="typescript">React and CSS</button>
@@ -363,13 +349,14 @@
 
   <div id="msg" class="msg" role="status"></div>
 
-  <section class="how" aria-label="How it works">
+  <details class="how">
+    <summary>How it works</summary>
     <ol class="steps">
       <li><span class="num">01</span><div><strong>Search</strong><span class="d">Open, unclaimed issues that match your skills.</span></div></li>
       <li><span class="num">02</span><div><strong>Verify</strong><span class="d">Reads the thread and the code. Drops stale, claimed or already-fixed work.</span></div></li>
       <li><span class="num">03</span><div><strong>Brief</strong><span class="d">Which files to open, how to run it, and where to start.</span></div></li>
     </ol>
-  </section>
+  </details>
 
   <section id="progress" class="section" hidden>
     <div class="section-head">
