@@ -27,8 +27,10 @@ class Provider:
     base_url: str
     key_env: str
     key_url: str
-    # Preferred model; None means "ask the provider which models exist and pick one".
-    default_model: str | None = None
+    # Models change every few months (Groq retired llama-3.3-70b in 2026), so nothing is
+    # hard-coded: FirstPR lists the provider's live models and takes the first one matching
+    # these patterns, in order, else falls back to pick_model's general rule.
+    preferred: tuple[str, ...] = ()
 
 
 PROVIDERS = {
@@ -43,7 +45,7 @@ PROVIDERS = {
         "https://api.groq.com/openai/v1",
         "GROQ_API_KEY",
         "https://console.groq.com/keys",
-        "llama-3.3-70b-versatile",
+        ("gpt-oss-120b", "kimi-k2", "llama-4-maverick", "gpt-oss-20b"),
     ),
     "openrouter": Provider(
         "openrouter",
@@ -171,11 +173,13 @@ def simplify_schema(node):
 
 
 _SKIP_MODEL = re.compile(
-    r"embed|image|imagen|tts|audio|live|vision|veo|aqa|learnlm|gemma|robotics|computer", re.I
+    r"embed|image|imagen|tts|audio|live|vision|veo|aqa|learnlm|gemma|robotics|computer"
+    r"|whisper|guard|compound|playai|orpheus|allam|distil",
+    re.I,
 )
 
 
-def pick_model(ids: list[str]) -> str | None:
+def pick_model(ids: list[str], preferred: tuple[str, ...] = ()) -> str | None:
     """Pick a sensible default from a provider's model list: the newest stable "flash" chat
     model (fast, and on the free tier), else the newest stable chat model.
 
@@ -190,7 +194,12 @@ def pick_model(ids: list[str]) -> str | None:
     # are "vendor/model" and must keep the vendor.
     names = [i.removeprefix("models/") for i in ids]
     chat = [n for n in names if not _SKIP_MODEL.search(n)]
-    stable = [n for n in chat if not re.search(r"preview|exp|latest|\d{3,}", n)] or chat
+    for pattern in preferred:
+        matches = sorted(n for n in chat if pattern in n)
+        if matches:
+            return matches[0]
+    # \d{4} drops dated snapshots ("-09-2026") but keeps sizes like "120b"
+    stable = [n for n in chat if not re.search(r"preview|exp|latest|\d{4}", n)] or chat
     for pool in (
         [n for n in stable if "flash" in n and "lite" not in n],
         [n for n in stable if n.endswith(":free")],
@@ -261,10 +270,10 @@ class ChatClient:
         return [m.get("id", "") for m in data.get("data", []) if m.get("id")]
 
     def resolve_model(self, model: str | None) -> str:
-        chosen = model or os.environ.get("FIRSTPR_MODEL") or self.provider.default_model
+        chosen = model or os.environ.get("FIRSTPR_MODEL")
         if chosen:
             return chosen
-        picked = pick_model(self.list_models())
+        picked = pick_model(self.list_models(), self.provider.preferred)
         if not picked:
             raise ProviderError(f"couldn't find a chat model on {self.provider.name}; use --model")
         return picked

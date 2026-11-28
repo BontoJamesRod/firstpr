@@ -186,7 +186,11 @@ def test_find_without_key_exits_cleanly(monkeypatch, tmp_path, capsys):
     from firstpr.cli import main
 
     monkeypatch.chdir(tmp_path)  # no .env here
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    # main() also reads the project's own .env, which may hold a real key on a dev machine.
+    # Empty values block that (load_dotenv doesn't override), then get dropped as unset.
+    for name in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.delenv("FIRSTPR_PROVIDER", raising=False)
     assert main(["find", "--profile", "x"]) == 2
     err = capsys.readouterr().err
     assert "No API key found" in err and "GEMINI_API_KEY" in err

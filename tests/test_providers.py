@@ -315,3 +315,21 @@ def test_simplify_schema_keeps_parameters_named_like_keywords():
 
     schema = {"title": "X", "properties": {"title": {"type": "string", "title": "Title"}}}
     assert simplify_schema(schema) == {"properties": {"title": {"type": "string"}}}
+
+
+def test_groq_model_comes_from_the_live_list_not_a_hardcoded_name():
+    live = [
+        "whisper-large-v3",
+        "meta-llama/llama-guard-4-12b",
+        "groq/compound",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+        "moonshotai/kimi-k2-instruct-0905",
+    ]
+    fake = FakeProvider([], models=live)
+    assert client_for(fake, "groq").resolve_model(None) == "openai/gpt-oss-120b"
+    # if the favourite is retired too, the next preference (then the general rule) still works
+    fake = FakeProvider([], models=[m for m in live if "gpt-oss" not in m])
+    assert client_for(fake, "groq").resolve_model(None) == "moonshotai/kimi-k2-instruct-0905"
+    fake = FakeProvider([], models=["whisper-large-v3", "some/new-model-2"])
+    assert client_for(fake, "groq").resolve_model(None) == "some/new-model-2"
