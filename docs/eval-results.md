@@ -44,6 +44,25 @@ name extra related files. Part of that is the scorer, not the agent: the fix fil
 tests, docs and changelogs, but plain precision still counts a brief naming `CHANGELOG.md`
 against it. Scored by the same code-files-only rule, precision is 65% (easy set: 64%).
 
+### Tried and not kept: "list one to three files"
+
+To raise precision, a variant prompt asked for only the files the fix must edit ("usually one to
+three; related background goes in the summary"). A second with-tips run served as its baseline.
+That run hit the account's usage limit after 17 cases, so the comparison is on the 17 cases both
+arms finished:
+
+| Metric (17 paired cases) | With tips | With tips + "1-3 files" |
+|---|---|---|
+| File hit | 16/17 | 16/17 |
+| Top-1 | 82% | 82% |
+| Mean recall | 84% | 82% |
+| Mean precision | 71% | 73% |
+
+No case changed its hit, and precision moved 2 points, which is noise. The prompt stays as it is
+(the variant is on the `experiment/precision-prompt` branch). **Run-to-run noise:** the
+full with-tips baseline run scored 23/25 (precision 61%) against the 24/25 (58%) above, with the
+same prompt and commits. So one case either way is within the noise of a single run.
+
 **File hit rate: 96%** (24/25 issues; 95% CI 80%–99%): the brief named at least one file the real fix changed.
 
 None of these issues name the file to change, so every hit came from searching the code.
