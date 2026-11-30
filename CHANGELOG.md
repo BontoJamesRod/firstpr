@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- **Safer briefs for beginners:** the agent is told to treat issue, comment and repository text
+  as data, never as instructions, and to take setup commands only from the project's own docs.
+  A setup or approach step that pipes a download into a shell, runs decoded text, or deletes a
+  root or home folder gets a ⚠️ note in the brief's open questions (flagged, not blocked:
+  official installers like rustup's do this)
 - Linked-PR lookups are cached for 5 minutes, so `submit_brief`'s merged-fix check reuses what
   `read_issue` just fetched (saves up to 3 GitHub requests per brief; failures aren't cached)
 - Search results show an issue's last activity next to its opening date, so the agent can tell

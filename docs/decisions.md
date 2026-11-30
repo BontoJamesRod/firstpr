@@ -38,6 +38,15 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 015: Flag risky setup commands instead of blocking them
+**Decision:** `submit_brief` adds a ⚠️ open question for steps like `curl ... | sh`,
+`base64 -d | sh`, PowerShell `iex` of a download, or `rm -rf ~`, rather than rejecting the
+brief.
+**Why:** a brief's setup steps are written by a model that read untrusted text (issues,
+comments, READMEs), and its readers are beginners who will paste them. But some of these
+patterns are how real projects install (rustup), so a hard block would reject correct briefs.
+A visible warning makes the reader check the source, which is the habit we want them to learn.
+
 ## 014: Reject briefs that ignore a merged fix
 **Decision:** Before accepting a brief, `submit_brief` asks GitHub for merged pull requests that
 reference the issue. If there are any, the brief must name each one (and say what's left), or

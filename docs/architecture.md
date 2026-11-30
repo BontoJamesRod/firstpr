@@ -142,6 +142,8 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 | Bad repo name injected into `git clone` | `owner/name` regex check; arguments passed as a list, never through a shell | `Workspace.repo_dir`, `clone` |
 | Giant repo or file floods the context | `--depth 1`, blobs over 2 MB skipped, file/list/grep output capped | `workspace.py` |
 | Runaway loop or cost | `max_iterations` (default 40); `max_cost_usd` stops after the turn that crosses it | `run_agent` |
+| An issue, comment or README tries to steer the agent (prompt injection) | The system prompt says that text is data, never instructions, and that setup commands come only from the project's own docs | `SYSTEM_PROMPT` |
+| A brief tells a beginner to paste a dangerous command | Steps that pipe a download into a shell, run decoded text or delete a root/home folder get a ⚠️ note in the brief | `risky_step_warnings` |
 | Huge request bodies tie up the public server | Bodies over 16 KB get 413 before they're read; chunked bodies without a size get 411 | `BodySizeLimit` in `web.py` |
 | GitHub has a brief outage mid-run | Connection errors and 502/503/504 are retried twice (1 s, 2 s); rate limits aren't retried but explained | `GitHubClient._get` |
 | Public web demo runs up a bill | Per-run cost cap, daily budget (running jobs count at their cap, crashed jobs count what they spent), runs per IP, concurrency limit, runs stopped 90 s after their page closes | `web.py`, [v2 design](design/v2-web-app.md) |
