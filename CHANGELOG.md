@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- Linked-PR lookups are cached for 5 minutes, so `submit_brief`'s merged-fix check reuses what
+  `read_issue` just fetched (saves up to 3 GitHub requests per brief; failures aren't cached)
+- Search results show an issue's last activity next to its opening date, so the agent can tell
+  an old but active issue from an abandoned one
+- Web page: starting a new run frees the previous run's download links
 - **`firstpr doctor`:** checks Python, git, the clone folder, Docker, the AI key, Claude Code,
   the GitHub token and live GitHub rate limits, and says how to fix each gap
 - GitHub calls retry dropped connections and 502/503/504 twice before failing (rate limits are

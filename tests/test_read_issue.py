@@ -236,3 +236,25 @@ def test_persistent_outage_and_rate_limits_are_not_retried_forever():
     with pytest.raises(httpx.HTTPStatusError, match="rate limit"):
         gh.search_issues("q")
     assert len(calls) == 1  # waiting won't help within seconds; say so instead
+
+
+def test_linked_prs_are_cached_briefly_but_failures_are_not(monkeypatch):
+    from firstpr import github
+
+    calls = []
+    status = {"code": 200}
+
+    def handler(req):
+        calls.append(req.url.path)
+        return httpx.Response(status["code"], json=[])
+
+    clock = [100.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    assert gh.linked_prs("Acme/Demo", 7) == [] and gh.linked_prs("acme/demo", 7) == []
+    assert len(calls) == 1  # second lookup (read_issue -> submit_brief) served from cache
+    clock[0] += github.LINKED_PRS_TTL + 1
+    status["code"] = 500
+    assert gh.linked_prs("acme/demo", 7) is None  # expired, and GitHub failed: unknown
+    status["code"] = 200
+    assert gh.linked_prs("acme/demo", 7) == []  # the failure wasn't cached

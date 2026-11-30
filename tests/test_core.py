@@ -595,3 +595,30 @@ def test_version_flag(capsys):
         main(["--version"])
     assert exit_info.value.code == 0
     assert capsys.readouterr().out.strip() == f"firstpr {__version__}"
+
+
+def test_search_results_show_last_activity_when_it_differs():
+    issue = parse_issue(
+        {
+            "repository_url": "https://api.github.com/repos/acme/demo",
+            "number": 1,
+            "title": "t",
+            "html_url": "u",
+            "labels": [],
+            "created_at": "2024-01-02T00:00:00Z",
+            "updated_at": "2026-11-20T10:00:00Z",
+        }
+    )
+    assert "opened: 2024-01-02 | last activity: 2026-11-20" in issue.short()
+    same_day = parse_issue(
+        {
+            "repository_url": "https://api.github.com/repos/acme/demo",
+            "number": 2,
+            "title": "t",
+            "html_url": "u",
+            "labels": [],
+            "created_at": "2026-11-20T01:00:00Z",
+            "updated_at": "2026-11-20T09:00:00Z",
+        }
+    )
+    assert "last activity" not in same_day.short()

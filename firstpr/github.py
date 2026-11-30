@@ -15,6 +15,7 @@ API = "https://api.github.com"
 HEAD_COMMENTS = 10  # in long threads: the first comments kept, before the newest ones
 TIMELINE_PAGES = 3  # 100 events each; enough for nearly every issue
 TRANSIENT_RETRIES = 2  # quick retries for dropped connections and 502/503/504
+LINKED_PRS_TTL = 300  # read_issue and submit_brief's merged-fix check ask about the same issue
 
 
 @dataclass
@@ -28,6 +29,7 @@ class Issue:
     created_at: str
     body: str
     stars: int | None = None  # filled in by GitHubClient.search_issues when looked up
+    updated_at: str = ""  # last activity (comment, label, edit): old + quiet often means abandoned
 
     def short(self, body_chars: int = 600) -> str:
         body = (self.body or "").strip().replace("\r", "")
@@ -37,7 +39,13 @@ class Issue:
         return (
             f"### {self.repo}#{self.number}: {self.title}\n"
             f"url: {self.url}\nrepo stars: {stars}\nlabels: {', '.join(self.labels)}\n"
-            f"comments: {self.comments} | opened: {self.created_at[:10]}\n\n{body}\n"
+            f"comments: {self.comments} | opened: {self.created_at[:10]}"
+            + (
+                f" | last activity: {self.updated_at[:10]}"
+                if self.updated_at[:10] and self.updated_at[:10] != self.created_at[:10]
+                else ""
+            )
+            + f"\n\n{body}\n"
         )
 
 
@@ -97,6 +105,7 @@ class GitHubClient:
         )
         self._stars: dict[str, int | None] = {}
         self._sleep = sleep
+        self._linked_cache: dict[tuple[str, int], tuple[float, list[LinkedPR]]] = {}
         self.cache_ttl = cache_ttl
         self._search_cache: dict[tuple, tuple[float, list[dict]]] = {}
         self._cache_lock = threading.Lock()
@@ -261,7 +270,7 @@ class GitHubClient:
             body=issue.get("body") or "",
             total_comments=issue.get("comments", 0),
             comments=comments,
-            linked_prs=self._linked_prs(repo, number),
+            linked_prs=self.linked_prs(repo, number),
             skipped_after=head_len if skipped else -1,
             skipped=skipped,
         )
@@ -301,8 +310,22 @@ class GitHubClient:
         return head + tail, max(total - len(head) - len(tail), 0), len(head)
 
     def linked_prs(self, repo: str, number: int) -> list[LinkedPR] | None:
-        """Pull requests that reference an issue (None if GitHub couldn't say)."""
-        return self._linked_prs(repo, number)
+        """Pull requests that reference an issue (None if GitHub couldn't say).
+
+        Cached for a few minutes: `read_issue` and then `submit_brief`'s merged-fix check ask
+        about the same issue moments apart, and each lookup costs up to 3 core requests.
+        Failures aren't cached, so the next call tries again.
+        """
+        key = (repo.lower(), int(number))
+        with self._cache_lock:
+            hit = self._linked_cache.get(key)
+        if hit and time.monotonic() - hit[0] < LINKED_PRS_TTL:
+            return list(hit[1])
+        prs = self._linked_prs(repo, number)
+        if prs is not None:
+            with self._cache_lock:
+                self._linked_cache[key] = (time.monotonic(), prs)
+        return prs
 
     def _linked_prs(self, repo: str, number: int) -> list[LinkedPR] | None:
         """PRs that mention the issue (timeline cross-references). None if unavailable.
@@ -431,4 +454,5 @@ def parse_issue(item: dict) -> Issue:
         comments=item.get("comments", 0),
         created_at=item.get("created_at", ""),
         body=item.get("body") or "",
+        updated_at=item.get("updated_at") or "",
     )

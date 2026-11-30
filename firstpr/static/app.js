@@ -5,6 +5,7 @@
 const $ = (id) => document.getElementById(id);
 const form = $("form"), go = $("go"), stop = $("stop"), msg = $("msg"), logEl = $("log");
 const progress = $("progress");
+const blobUrls = [];  // object URLs behind "Download .md" links
 let source = null, runId = null, timer = null, startedAt = 0, stopped = false;
 
 function el(tag, text, cls) {
@@ -178,6 +179,7 @@ function briefActions(b) {
     });
     const download = el("a", "Download .md", "link");
     download.href = URL.createObjectURL(new Blob([b.markdown], { type: "text/markdown" }));
+    blobUrls.push(download.href);
     download.download = `${slug(b.repo + "-" + b.title)}.md`;
     row.append(copy, download);
   }
@@ -246,6 +248,7 @@ form.addEventListener("submit", async (e) => {
   stopped = false;
   logEl.replaceChildren();
   $("summary").replaceChildren();
+  blobUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));  // free the last run's downloads
   $("cards").replaceChildren();
   $("results").hidden = true;
   go.disabled = true;
