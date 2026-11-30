@@ -11,6 +11,7 @@ Plain httpx, no extra SDK: the protocol is one POST to /chat/completions per tur
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -63,8 +64,9 @@ ALL_PROVIDERS = ("anthropic", *PROVIDERS)
 
 
 class ProviderError(RuntimeError):
-    """`kind` is "auth", "rate_limit", "config" or "api"; `detail` is the provider's own message
-    (safe to show: providers don't echo keys back), so the web app can say what really failed."""
+    """`kind` is "auth", "rate_limit", "config", "network" or "api"; `detail` is the provider's
+    own message (safe to show: providers don't echo keys back), so the web app can say what
+    really failed."""
 
     def __init__(self, message: str, kind: str = "config", detail: str = ""):
         super().__init__(message)
@@ -239,7 +241,21 @@ class ChatClient:
     def _request(self, method: str, path: str, **kw) -> dict:
         delay = 5.0
         for attempt in range(self.max_retries + 1):
-            r = self.http.request(method, path, **kw)
+            try:
+                r = self.http.request(method, path, **kw)
+            except httpx.TransportError as e:
+                # Dropped connections and timeouts are routine on free tiers; retry them like
+                # a 503 instead of failing the whole run.
+                if attempt < self.max_retries:
+                    self.sleep(delay)
+                    delay = min(delay * 2, 90)
+                    continue
+                raise ProviderError(
+                    f"{self.provider.name} could not be reached after {self.max_retries} "
+                    f"retries ({type(e).__name__}). Check your connection and try again.",
+                    "network",
+                    type(e).__name__,
+                ) from e
             if r.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
                 wait = _retry_after(r) or delay
                 self.sleep(min(wait, 90))
@@ -266,7 +282,15 @@ class ChatClient:
                 # 403 is often "this model isn't on your plan", not a bad key, so say what
                 # the provider said instead of guessing.
                 raise ProviderError(f"{name} error {r.status_code}: {detail}", "api", detail)
-            return r.json()
+            try:
+                return r.json()
+            except ValueError as e:
+                detail = r.text[:200]
+                raise ProviderError(
+                    f"{self.provider.name} sent a response that isn't JSON: {detail!r}",
+                    "api",
+                    detail,
+                ) from e
         raise AssertionError("unreachable")
 
     def list_models(self) -> list[str]:
@@ -287,10 +311,13 @@ class ChatClient:
 
 
 def _retry_after(r: httpx.Response) -> float | None:
+    """Seconds from a Retry-After header; None for missing, HTTP-date, negative or NaN values
+    (time.sleep raises on those)."""
     try:
-        return float(r.headers.get("retry-after", ""))
+        wait = float(r.headers.get("retry-after", ""))
     except ValueError:
         return None
+    return wait if math.isfinite(wait) and wait >= 0 else None
 
 
 def _clean(msg: dict) -> dict:

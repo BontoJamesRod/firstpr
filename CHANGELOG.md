@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+- Free providers: dropped connections and timeouts are retried with backoff (they used to end
+  the run), a negative, NaN or date-style `Retry-After` no longer crashes the retry, and a
+  non-JSON reply becomes a clear error. The web app shows a "couldn't be reached" message
+- Web app: a run on a free provider that crashes early no longer books $0.75 against the daily
+  budget (a few rate-limit crashes could show "budget used up" with $0 spent);
+  `FIRSTPR_WEB_CLIENT_IP_HEADER` picks the header used for per-visitor limits, and the server
+  logs which IP headers its host sends (names only) so the choice can be checked
 - Fix: `read_issue` on long threads (over 30 comments) showed only the oldest 30, hiding the
   newest ones where "I'm working on this" claims usually are. It now shows the first 10 and the
   newest 20, and says how many in between were left out

@@ -65,6 +65,15 @@ All configurable by environment variable; defaults are for a small public demo.
 | Turn cap | 30 | fixed |
 | A run with no open event stream for 90 s (tab closed) is stopped | 90 s | fixed |
 | Trust `X-Forwarded-For` for the visitor IP (only behind a proxy you control) | off | `FIRSTPR_WEB_TRUST_PROXY=1` |
+| A header the host overwrites with the visitor IP (e.g. `cf-connecting-ip`); wins over `X-Forwarded-For` | none | `FIRSTPR_WEB_CLIENT_IP_HEADER` |
+
+**Checking the visitor IP on a new host.** Per-visitor limits are only as good as the IP they key
+on. A proxy that *appends* to a visitor-supplied `X-Forwarded-For` leaves the first entry
+spoofable; a proxy that *sets* it makes the first entry trustworthy (Render's staff have said
+Render sets it). On the first run after a start, the server prints which IP headers arrived,
+e.g. `client IP headers on this host: x-forwarded-for (2 entries), cf-connecting-ip`; names and
+counts only, never addresses. If a header like `cf-connecting-ip` is there, prefer it with
+`FIRSTPR_WEB_CLIENT_IP_HEADER`.
 
 The daily budget counts runs still in progress at their cost cap, so a burst of parallel runs
 can't overshoot it. A run that crashes counts what it spent before failing (`run_agent` attaches

@@ -274,3 +274,55 @@ def test_runs_share_one_cached_github_client(monkeypatch):
     for _ in range(2):
         wait_done(app, c.post("/api/runs", json={"profile": "beginner"}).json()["id"])
     assert seen[0] is seen[1] and seen[0][1] == {"cache_ttl": web.GITHUB_CACHE_SECONDS}
+
+
+def test_configured_ip_header_wins_over_forwarded_for():
+    from types import SimpleNamespace
+
+    from firstpr.web import client_ip
+
+    req = SimpleNamespace(
+        headers={"x-forwarded-for": "6.6.6.6, 10.0.0.1", "cf-connecting-ip": "5.5.5.5"},
+        client=SimpleNamespace(host="10.0.0.1"),
+    )
+    assert client_ip(req, trust_proxy=True, header="cf-connecting-ip") == "5.5.5.5"
+    # configured header missing on a request: fall back to the forwarded-for rule
+    req.headers.pop("cf-connecting-ip")
+    assert client_ip(req, trust_proxy=True, header="cf-connecting-ip") == "6.6.6.6"
+    assert client_ip(req, trust_proxy=False, header="") == "10.0.0.1"
+
+
+def test_ip_header_report_names_headers_not_addresses(capsys, monkeypatch):
+    import firstpr.web as web
+
+    monkeypatch.setattr(web, "_ip_headers_reported", False)
+    app = create_app(Settings(trust_proxy=True), run_fn=make_fake_run())
+    c = TestClient(app)
+    for _ in range(2):  # reported once per process
+        r = c.post(
+            "/api/runs",
+            json={"profile": "beginner"},
+            headers={"x-forwarded-for": "9.9.9.9, 10.1.1.1"},
+        )
+        wait_done(app, r.json()["id"])
+    err = capsys.readouterr().err
+    assert err.count("client IP headers on this host") == 1
+    assert "x-forwarded-for (2 entries)" in err and "9.9.9.9" not in err
+
+
+def test_free_provider_crash_does_not_eat_the_budget():
+    def run(**kw):
+        raise RuntimeError("crashed before any usage was recorded")
+
+    app = create_app(Settings(provider="groq", daily_budget_usd=1.0), run_fn=run)
+    c = TestClient(app)
+    wait_done(app, c.post("/api/runs", json={"profile": "beginner"}).json()["id"])
+    assert c.get("/api/status").json()["budget_left_usd"] == 1.0
+
+
+def test_network_errors_get_a_friendly_message():
+    from firstpr.providers import ProviderError
+    from firstpr.web import _public_error
+
+    msg = _public_error(ProviderError("x", "network", "ConnectError"))
+    assert "couldn't be reached" in msg

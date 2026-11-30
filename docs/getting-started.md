@@ -225,6 +225,7 @@ works).
 | `FIRSTPR_WEB_MAX_CONCURRENT` | 2 | Runs at the same time |
 | `FIRSTPR_WEB_EFFORT` | medium | Effort for web runs |
 | `FIRSTPR_WEB_TRUST_PROXY` | off | Set to `1` behind a hosting proxy, so limits apply per real visitor |
+| `FIRSTPR_WEB_CLIENT_IP_HEADER` | none | A header your host overwrites with the visitor IP (e.g. `cf-connecting-ip`); the server log names the headers it sees on the first run |
 
 ### `firstpr search`, a plain GitHub search with no AI
 | Arg/flag | Default | Meaning |

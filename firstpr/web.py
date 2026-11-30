@@ -56,6 +56,9 @@ class Settings:
     # per-visitor and concurrency limits here.
     provider: str = "anthropic"
     model: str | None = None
+    # A header your host sets to the visitor's IP and overwrites if a visitor sends it
+    # (e.g. "cf-connecting-ip" behind Cloudflare). Takes precedence over X-Forwarded-For.
+    client_ip_header: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -70,6 +73,7 @@ class Settings:
             max_concurrent=int(_env_float("FIRSTPR_WEB_MAX_CONCURRENT", cls.max_concurrent)),
             effort=os.environ.get("FIRSTPR_WEB_EFFORT", cls.effort),
             trust_proxy=os.environ.get("FIRSTPR_WEB_TRUST_PROXY", "") in {"1", "true", "yes"},
+            client_ip_header=os.environ.get("FIRSTPR_WEB_CLIENT_IP_HEADER", "").strip().lower(),
         )
 
 
@@ -190,7 +194,8 @@ class RunManager:
             usage = getattr(e, "firstpr_usage", None)
             if not isinstance(usage, Usage):
                 usage = Usage()
-                usage.input_tokens = int(self.settings.max_cost_usd / PRICE_PER_MTOK[0] * 1e6)
+                if self.settings.provider == "anthropic":  # free-tier providers cost nothing
+                    usage.input_tokens = int(self.settings.max_cost_usd / PRICE_PER_MTOK[0] * 1e6)
         finally:
             shutil.rmtree(workspace, ignore_errors=True)
             with self._lock:
@@ -221,6 +226,8 @@ def _public_error(e: Exception) -> str:
         detail = getattr(e, "detail", "")
         if kind in ("auth", "config"):
             return "The server's AI API key is missing or invalid."
+        if kind == "network":
+            return "The AI service couldn't be reached. Please try again in a minute."
         if kind == "rate_limit":
             return (
                 "The AI service's free tier is rate-limiting this demo. Please try again in a "
@@ -234,7 +241,35 @@ def _public_error(e: Exception) -> str:
     return "The run failed unexpectedly. Please try again."
 
 
-def client_ip(request: Request, trust_proxy: bool) -> str:
+IP_HEADERS = ("x-forwarded-for", "cf-connecting-ip", "true-client-ip", "x-real-ip")
+_ip_headers_reported = False
+
+
+def report_ip_headers(request: Request) -> None:
+    """Once per process, print which client-IP headers this host sends (names and the number of
+    X-Forwarded-For entries; never the addresses), so the operator can pick the right one for
+    the per-visitor limit. See docs/design/v2-web-app.md."""
+    global _ip_headers_reported
+    if _ip_headers_reported:
+        return
+    _ip_headers_reported = True
+    seen = []
+    for h in IP_HEADERS:
+        if v := request.headers.get(h):
+            seen.append(f"{h} ({len(v.split(','))} entries)" if h == "x-forwarded-for" else h)
+    print(f"client IP headers on this host: {', '.join(seen) or 'none'}", file=sys.stderr)
+
+
+def client_ip(request: Request, trust_proxy: bool, header: str = "") -> str:
+    """The visitor's IP for per-visitor limits.
+
+    `header`: a header the host overwrites (e.g. cf-connecting-ip), so visitors can't fake it.
+    `trust_proxy`: use the first X-Forwarded-For entry, which Render sets to the client IP.
+    Otherwise the direct peer. Never trust these headers on a server that isn't behind a proxy
+    you know: there a visitor can send any value.
+    """
+    if header and (value := request.headers.get(header)):
+        return value.split(",")[0].strip()
     if trust_proxy and (fwd := request.headers.get("x-forwarded-for")):
         return fwd.split(",")[0].strip()
     return request.client.host if request.client else "unknown"
@@ -270,7 +305,11 @@ def create_app(settings: Settings | None = None, run_fn: Callable = run_agent) -
 
     @app.post("/api/runs", status_code=201)
     def create_run(req: RunRequest, request: Request):
-        run = manager.start(req, client_ip(request, settings.trust_proxy))
+        if settings.trust_proxy or settings.client_ip_header:
+            report_ip_headers(request)
+        run = manager.start(
+            req, client_ip(request, settings.trust_proxy, settings.client_ip_header)
+        )
         return {"id": run.id}
 
     @app.post("/api/runs/{run_id}/cancel")

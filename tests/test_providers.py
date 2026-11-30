@@ -418,3 +418,41 @@ def test_a_cut_off_reply_gets_a_nudge_instead_of_ending_the_run():
 class _NoLinks:
     def linked_prs(self, repo, number):
         return []
+
+
+def test_network_errors_are_retried_then_reported_clearly():
+    sleeps: list[float] = []
+    calls = {"n": 0}
+
+    def flaky(request):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, json=reply("ok"))
+
+    c = ChatClient("gemini", api_key="k", transport=httpx.MockTransport(flaky), sleep=sleeps.append)
+    text, _ = run_loop(c, "m", "s", "t", [add], Usage())
+    assert text == "ok" and sleeps == [5.0, 10.0]
+
+    def down(request):
+        raise httpx.ConnectError("no route", request=request)
+
+    c = ChatClient("gemini", api_key="k", transport=httpx.MockTransport(down), sleep=lambda s: None)
+    with pytest.raises(ProviderError, match="could not be reached") as info:
+        run_loop(c, "m", "s", "t", [add], Usage())
+    assert info.value.kind == "network"
+
+
+@pytest.mark.parametrize("header", ["-5", "nan", "inf", "Wed, 21 Oct 2026 07:28:00 GMT", ""])
+def test_bad_retry_after_values_fall_back_to_backoff(header):
+    sleeps: list[float] = []
+    fake = FakeProvider([httpx.Response(429, headers={"retry-after": header}), reply("ok")])
+    text, _ = run_loop(client_for(fake, sleeps=sleeps), "m", "s", "t", [add], Usage())
+    assert text == "ok" and sleeps == [5.0]
+
+
+def test_non_json_success_is_a_clear_provider_error():
+    fake = FakeProvider([httpx.Response(200, text="<html>proxy login</html>")])
+    with pytest.raises(ProviderError, match="isn't JSON") as info:
+        run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+    assert info.value.kind == "api"
