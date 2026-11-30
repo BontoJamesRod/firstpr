@@ -194,5 +194,45 @@ def test_timeline_page_failure_keeps_what_was_read():
             200, json=[ev], headers={"link": f'<{req.url.copy_set_param("page", 2)}>; rel="next"'}
         )
 
-    gh = GitHubClient(token="", transport=httpx.MockTransport(handler))
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler), sleep=lambda s: None)
     assert [p.state for p in gh.linked_prs("acme/demo", 1)] == ["open"]
+
+
+def test_transient_github_errors_are_retried():
+    sleeps, calls = [], []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ConnectError("reset", request=req)
+        if len(calls) == 2:
+            return httpx.Response(502)
+        return httpx.Response(200, json={"items": []})
+
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler), sleep=sleeps.append)
+    assert gh.search_issues("q") == []
+    assert len(calls) == 3 and sleeps == [1.0, 2.0]
+
+
+def test_persistent_outage_and_rate_limits_are_not_retried_forever():
+    calls = []
+
+    def down(req):
+        calls.append(1)
+        return httpx.Response(503)
+
+    gh = GitHubClient(token="", transport=httpx.MockTransport(down), sleep=lambda s: None)
+    with pytest.raises(httpx.HTTPStatusError):
+        gh.search_issues("q")
+    assert len(calls) == 3  # first try + 2 retries
+
+    calls.clear()
+
+    def limited(req):
+        calls.append(1)
+        return httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={})
+
+    gh = GitHubClient(token="", transport=httpx.MockTransport(limited), sleep=lambda s: None)
+    with pytest.raises(httpx.HTTPStatusError, match="rate limit"):
+        gh.search_issues("q")
+    assert len(calls) == 1  # waiting won't help within seconds; say so instead

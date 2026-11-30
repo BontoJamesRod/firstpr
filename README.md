@@ -90,6 +90,7 @@ git clone https://github.com/BontoJamesRod/firstpr.git && cd firstpr
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 echo "GROQ_API_KEY=your-free-key" >> .env             # or GEMINI_API_KEY / ANTHROPIC_API_KEY
+firstpr doctor                                        # checks the setup, says how to fix gaps
 firstpr find --profile "student, comfortable with Python" --count 1
 ```
 

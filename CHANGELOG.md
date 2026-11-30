@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+- **`firstpr doctor`:** checks Python, git, the clone folder, Docker, the AI key, Claude Code,
+  the GitHub token and live GitHub rate limits, and says how to fix each gap
+- GitHub calls retry dropped connections and 502/503/504 twice before failing (rate limits are
+  still reported right away, with when they reset)
+- Web app: request bodies over 16 KB are rejected with 413 before they're read, and chunked
+  bodies without a size with 411, so one request can't tie up the public server
 - Free providers: dropped connections and timeouts are retried with backoff (they used to end
   the run), a negative, NaN or date-style `Retry-After` no longer crashes the retry, and a
   non-JSON reply becomes a clear error. The web app shows a "couldn't be reached" message

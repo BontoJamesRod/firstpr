@@ -16,6 +16,7 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/sandbox.py`: Docker sandbox behind `run_command` (only offered when Docker is up; tests fake the docker CLI)
 - `firstpr/web.py` + `firstpr/static/`: v2 web app (`firstpr web`): FastAPI, SSE events, cost and rate
   limits; calls `run_agent` with sandbox and memory off. Frontend uses `textContent` only (never innerHTML)
+- `firstpr/doctor.py`: `firstpr doctor` setup checks (required ones fail, optional ones warn)
 - `firstpr/cli.py`: `find` (API agent, `--dry-run`), `search` (no LLM), `mcp` (MCP server), `web`, `setup-claude` (.mcp.json)
 - Both backends share `make_tools()`; never define a tool twice. MCP tools must raise MCP's
   `ToolError` (the `_mcp_errors` wrapper handles this) or the error text is hidden from the model

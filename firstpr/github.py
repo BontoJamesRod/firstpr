@@ -14,6 +14,7 @@ import httpx
 API = "https://api.github.com"
 HEAD_COMMENTS = 10  # in long threads: the first comments kept, before the newest ones
 TIMELINE_PAGES = 3  # 100 events each; enough for nearly every issue
+TRANSIENT_RETRIES = 2  # quick retries for dropped connections and 502/503/504
 
 
 @dataclass
@@ -70,6 +71,7 @@ class GitHubClient:
         timeout: float = 20.0,
         transport: httpx.BaseTransport | None = None,  # tests pass httpx.MockTransport
         cache_ttl: float = 0,
+        sleep=time.sleep,  # tests pass a no-op
     ):
         """`cache_ttl` > 0 caches issue-search results for that many seconds. The web app
         shares one client across visitors with a cache, so repeated searches don't each spend
@@ -94,9 +96,26 @@ class GitHubClient:
             base_url=API, headers=headers, timeout=timeout, transport=transport
         )
         self._stars: dict[str, int | None] = {}
+        self._sleep = sleep
         self.cache_ttl = cache_ttl
         self._search_cache: dict[tuple, tuple[float, list[dict]]] = {}
         self._cache_lock = threading.Lock()
+
+    def _get(self, url: str, params: dict | None = None) -> httpx.Response:
+        """GET with a couple of quick retries for GitHub's brief outages (dropped connections,
+        timeouts, 502/503/504). Rate limits (403/429) are not retried: they last until the
+        window resets, and `_check` explains that."""
+        for attempt in range(TRANSIENT_RETRIES + 1):
+            try:
+                resp = self._http.get(url, params=params)
+            except httpx.TransportError:
+                if attempt == TRANSIENT_RETRIES:
+                    raise
+            else:
+                if resp.status_code not in (502, 503, 504) or attempt == TRANSIENT_RETRIES:
+                    return resp
+            self._sleep(1.0 * 2**attempt)
+        raise AssertionError("unreachable")
 
     @staticmethod
     def _check(resp: httpx.Response) -> None:
@@ -124,7 +143,7 @@ class GitHubClient:
 
     def get_json(self, path: str, params: dict | None = None):
         """GET an API path and return the decoded JSON (raises with actionable messages)."""
-        resp = self._http.get(path, params=params)
+        resp = self._get(path, params=params)
         self._check(resp)
         return resp.json()
 
@@ -143,7 +162,7 @@ class GitHubClient:
                 return
             q = " ".join(f"repo:{r}" for r in batch)
             try:
-                resp = self._http.get("/search/repositories", params={"q": q, "per_page": 100})
+                resp = self._get("/search/repositories", params={"q": q, "per_page": 100})
                 items = resp.json().get("items", []) if resp.is_success else []
             except httpx.HTTPError:
                 items = []
@@ -192,7 +211,7 @@ class GitHubClient:
                 hit = self._search_cache.get(key)
                 if hit and time.monotonic() - hit[0] < self.cache_ttl:
                     return hit[1]
-        resp = self._http.get(
+        resp = self._get(
             "/search/issues",
             params={"q": query, "per_page": per_page, "sort": "updated"},
         )
@@ -213,7 +232,7 @@ class GitHubClient:
         Long threads keep both ends: the first comments (often maintainer guidance) and the
         newest ones, which is where "I'm working on this" claims and status updates are.
         """
-        resp = self._http.get(f"/repos/{repo}/issues/{number}")
+        resp = self._get(f"/repos/{repo}/issues/{number}")
         if resp.status_code == 404:
             raise httpx.HTTPStatusError(
                 f"{repo}#{number} not found", request=resp.request, response=resp
@@ -248,7 +267,7 @@ class GitHubClient:
         )
 
     def _comment_page(self, repo: str, number: int, per_page: int, page: int) -> list[Comment]:
-        c = self._http.get(
+        c = self._get(
             f"/repos/{repo}/issues/{number}/comments",
             params={"per_page": per_page, "page": page},
         )
@@ -296,7 +315,7 @@ class GitHubClient:
             url: str | None = f"/repos/{repo}/issues/{number}/timeline"
             params: dict | None = {"per_page": 100}
             for _ in range(TIMELINE_PAGES):
-                resp = self._http.get(url, params=params)
+                resp = self._get(url, params=params)
                 if not resp.is_success:
                     return None if not events else self._prs_from(events)
                 page = resp.json()

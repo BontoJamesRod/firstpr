@@ -326,3 +326,24 @@ def test_network_errors_get_a_friendly_message():
 
     msg = _public_error(ProviderError("x", "network", "ConnectError"))
     assert "couldn't be reached" in msg
+
+
+def test_oversized_and_unsized_bodies_are_rejected_before_reading():
+    calls = []
+    app = create_app(Settings(), run_fn=make_fake_run(calls=calls))
+    c = TestClient(app)
+    big = '{"profile": "' + "x" * 20_000 + '"}'
+    r = c.post("/api/runs", content=big, headers={"content-type": "application/json"})
+    assert r.status_code == 413 and "limited to" in r.json()["detail"]
+
+    def chunks():
+        yield b'{"profile": "beginner"}'
+
+    r = c.post("/api/runs", content=chunks(), headers={"content-type": "application/json"})
+    assert r.status_code == 411
+    r = c.post("/api/runs", content=b"{}", headers={"content-length": "abc"})
+    assert r.status_code == 413
+    assert calls == []  # nothing reached the agent
+    # normal requests and body-less POSTs still work
+    assert c.post("/api/runs", json={"profile": "beginner"}).status_code == 201
+    assert c.post("/api/runs/nope/cancel").status_code == 404

@@ -209,6 +209,12 @@ def cmd_web(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from .doctor import report, run_checks
+
+    return report(run_checks(offline=args.offline))
+
+
 def mcp_config(project_dir: Path) -> dict:
     """The .mcp.json entry that lets Claude Code launch FirstPR with this Python."""
     project_dir = project_dir.resolve()
@@ -383,6 +389,10 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to accept outside connections")
     w.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
     w.set_defaults(func=cmd_web)
+
+    dr = sub.add_parser("doctor", help="check your setup and say how to fix what's missing")
+    dr.add_argument("--offline", action="store_true", help="skip the GitHub connection check")
+    dr.set_defaults(func=cmd_doctor)
 
     sc = sub.add_parser("setup-claude", help="write .mcp.json so Claude Code can use FirstPR")
     sc.add_argument("--dir", default=".", help="project folder (default: current folder)")

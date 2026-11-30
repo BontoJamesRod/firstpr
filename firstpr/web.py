@@ -34,6 +34,42 @@ GITHUB_CACHE_SECONDS = 600
 # A run nobody is watching is stopped after this long, so a closed tab doesn't keep spending.
 ABANDON_SECONDS = 90
 MAX_ITERATIONS = 30
+MAX_BODY_BYTES = 16 * 1024  # a run request is a few hundred bytes
+
+
+class BodySizeLimit:
+    """Reject oversized request bodies before anything reads them (a public endpoint shouldn't
+    buffer a 1 GB POST just to fail validation). Bodies must declare their size: chunked uploads
+    without Content-Length get 411."""
+
+    def __init__(self, app, max_bytes: int = MAX_BODY_BYTES):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] in ("POST", "PUT", "PATCH"):
+            headers = dict(scope.get("headers") or [])
+            length = headers.get(b"content-length")
+            status = None
+            if length is None and b"chunked" in headers.get(b"transfer-encoding", b""):
+                status, detail = 411, "Send a Content-Length header."
+            elif length is not None and (not length.isdigit() or int(length) > self.max_bytes):
+                status, detail = 413, f"Request body is limited to {self.max_bytes} bytes."
+            if status:
+                body = json.dumps({"detail": detail}).encode()
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": status,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"content-length", str(len(body)).encode()),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": body})
+                return
+        await self.app(scope, receive, send)
 
 
 def _env_float(name: str, default: float) -> float:
@@ -280,6 +316,7 @@ def create_app(settings: Settings | None = None, run_fn: Callable = run_agent) -
     manager = RunManager(settings, run_fn)
     app = FastAPI(title="FirstPR", docs_url=None, redoc_url=None)
     app.state.manager = manager
+    app.add_middleware(BodySizeLimit)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):

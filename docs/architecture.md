@@ -104,6 +104,7 @@ flowchart TD
 | File | Responsibility | Talks to |
 |---|---|---|
 | `firstpr/cli.py` | Parses arguments, calls `run_agent`, writes the brief files | `agent`, `github` |
+| `firstpr/doctor.py` | `firstpr doctor`: checks Python, git, clone folder, Docker, AI key, Claude Code, GitHub | the rest, read-only |
 | `firstpr/web.py` | v2 web app: starts runs in threads, streams events over SSE, enforces cost and rate limits | `agent`, browsers |
 | `firstpr/static/` | The web page (`index.html`) and its script (`app.js`) | `web` |
 | `firstpr/agent.py` | System prompt, the tools, the `Brief` data model, `run_agent()` | Claude API, `github`, `workspace`, `sandbox` |
@@ -141,6 +142,8 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 | Bad repo name injected into `git clone` | `owner/name` regex check; arguments passed as a list, never through a shell | `Workspace.repo_dir`, `clone` |
 | Giant repo or file floods the context | `--depth 1`, blobs over 2 MB skipped, file/list/grep output capped | `workspace.py` |
 | Runaway loop or cost | `max_iterations` (default 40); `max_cost_usd` stops after the turn that crosses it | `run_agent` |
+| Huge request bodies tie up the public server | Bodies over 16 KB get 413 before they're read; chunked bodies without a size get 411 | `BodySizeLimit` in `web.py` |
+| GitHub has a brief outage mid-run | Connection errors and 502/503/504 are retried twice (1 s, 2 s); rate limits aren't retried but explained | `GitHubClient._get` |
 | Public web demo runs up a bill | Per-run cost cap, daily budget (running jobs count at their cap, crashed jobs count what they spent), runs per IP, concurrency limit, runs stopped 90 s after their page closes | `web.py`, [v2 design](design/v2-web-app.md) |
 | Model output or issue text injects HTML into the page | Rendered with `textContent` only; CSP `default-src 'self'`; issue links only to github.com | `static/app.js`, `web.py` |
 | Brief cites files that don't exist (hallucinated or mistyped paths) | Each `relevant_files` path must exist in the clone or be marked `(new)`; otherwise `submit_brief` returns a `ToolError` and the model fixes it | `missing_paths` in `agent.py` |

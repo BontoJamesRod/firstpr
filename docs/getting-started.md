@@ -51,6 +51,14 @@ pip install -e ".[dev]"
 ## 2. Check that it works
 
 ```bash
+firstpr doctor
+```
+One line per requirement, with the fix for anything missing: Python, git, the clone folder,
+Docker (optional), an AI key, Claude Code (optional), your GitHub token and how many GitHub
+requests you have left. It exits with an error only for things FirstPR can't run without.
+`--offline` skips the GitHub check.
+
+```bash
 pytest -q
 ```
 Expected: everything passes, with a skip or two: the symlink test needs Developer Mode on
@@ -279,6 +287,7 @@ start with `--count 1 --effort medium`, and check the usage page at console.anth
 
 | Symptom | Fix |
 |---|---|
+| Not sure what's wrong | Run `firstpr doctor`: it checks every requirement and says how to fix each one |
 | `No API key found` / `AuthenticationError` | Put one key line in `.env` in the folder you're running from (step 3), with no quotes or spaces around `=` |
 | `The Gemini API free tier is not available for this project` | Google decides free-tier eligibility per project and doesn't say why. A new key in the same project won't help; use a Groq key instead (free) |
 | `rate limit` from Groq or Gemini | Free tiers cap requests per minute and per day. FirstPR retries by itself; if the daily cap is used up, try again tomorrow |
