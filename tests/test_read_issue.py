@@ -95,3 +95,104 @@ def test_pull_request_number_is_rejected():
     gh = fake(issue={**ISSUE, "pull_request": {"url": "x"}})
     with pytest.raises(httpx.HTTPStatusError, match="is a pull request"):
         gh.get_issue_thread("acme/demo", 3940)
+
+
+def _long_thread_github(total: int, calls: list):
+    """Fake GitHub with `total` comments numbered 1..total (oldest first), paginated like the API."""
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        calls.append((path, dict(req.url.params)))
+        if path.endswith("/comments"):
+            per, page = int(req.url.params["per_page"]), int(req.url.params.get("page", 1))
+            nums = list(range(1, total + 1))[(page - 1) * per : page * per]
+            return httpx.Response(
+                200,
+                json=[
+                    {"user": {"login": f"u{n}"}, "created_at": "2026-11-01", "body": f"c{n}"}
+                    for n in nums
+                ],
+            )
+        if path.endswith("/timeline"):
+            return httpx.Response(200, json=[])
+        return httpx.Response(200, json={**ISSUE, "comments": total})
+
+    return GitHubClient(token="", transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize("total", [31, 45, 57, 200])
+def test_long_threads_keep_the_newest_comments(total):
+    calls = []
+    thread = _long_thread_github(total, calls).get_issue_thread("acme/demo", 3940)
+    bodies = [c.body for c in thread.comments]
+    assert bodies[:10] == [f"c{n}" for n in range(1, 11)]  # the start of the discussion
+    assert bodies[-1] == f"c{total}"  # the newest comment, where claims usually are
+    assert len(bodies) == len(set(bodies)) <= 30  # no duplicates, within the budget
+    assert thread.skipped == total - len(bodies)
+    text = thread.render()
+    assert f"{thread.skipped} comment(s) in between not shown" in text
+    assert text.index("c10") < text.index("in between") < text.index(f"c{total}")
+
+
+def test_short_threads_fetch_one_page():
+    calls = []
+    thread = _long_thread_github(12, calls).get_issue_thread("acme/demo", 3940)
+    assert len(thread.comments) == 12 and thread.skipped == 0
+    assert sum(p.endswith("/comments") for p, _ in calls) == 1
+    assert "not shown" not in thread.render()
+
+
+def test_timeline_follows_next_pages_to_find_a_late_merged_fix():
+    def ref(n, merged):
+        return {
+            "event": "cross-referenced",
+            "source": {
+                "issue": {
+                    "html_url": f"https://github.com/acme/demo/pull/{n}",
+                    "title": f"PR {n}",
+                    "user": {"login": "dev"},
+                    "state": "closed",
+                    "pull_request": {"merged_at": "2026-11-20T00:00:00Z" if merged else None},
+                }
+            },
+        }
+
+    pages = {
+        1: [{"event": "labeled"}] * 99 + [ref(5, False)],
+        2: [{"event": "commented"}] * 99 + [ref(9, True)],  # the fix is on page 2
+    }
+
+    def handler(req):
+        page = int(req.url.params.get("page", 1))
+        headers = {}
+        if page < 2:
+            headers["link"] = f'<{req.url.copy_set_param("page", page + 1)}>; rel="next"'
+        return httpx.Response(200, json=pages[page], headers=headers)
+
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler))
+    prs = gh.linked_prs("acme/demo", 1)
+    assert [(p.url.rsplit("/", 1)[-1], p.state) for p in prs] == [("5", "closed"), ("9", "merged")]
+
+
+def test_timeline_page_failure_keeps_what_was_read():
+    def handler(req):
+        if req.url.params.get("page") == "2":
+            return httpx.Response(502)
+        ev = {
+            "event": "cross-referenced",
+            "source": {
+                "issue": {
+                    "html_url": "https://github.com/acme/demo/pull/5",
+                    "title": "t",
+                    "user": {},
+                    "state": "open",
+                    "pull_request": {},
+                }
+            },
+        }
+        return httpx.Response(
+            200, json=[ev], headers={"link": f'<{req.url.copy_set_param("page", 2)}>; rel="next"'}
+        )
+
+    gh = GitHubClient(token="", transport=httpx.MockTransport(handler))
+    assert [p.state for p in gh.linked_prs("acme/demo", 1)] == ["open"]

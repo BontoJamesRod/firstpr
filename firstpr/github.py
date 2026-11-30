@@ -12,6 +12,8 @@ from datetime import datetime
 import httpx
 
 API = "https://api.github.com"
+HEAD_COMMENTS = 10  # in long threads: the first comments kept, before the newest ones
+TIMELINE_PAGES = 3  # 100 events each; enough for nearly every issue
 
 
 @dataclass
@@ -206,7 +208,11 @@ class GitHubClient:
         return items
 
     def get_issue_thread(self, repo: str, number: int, max_comments: int = 30) -> IssueThread:
-        """Fetch an issue with its comments and the pull requests that reference it."""
+        """Fetch an issue with its comments and the pull requests that reference it.
+
+        Long threads keep both ends: the first comments (often maintainer guidance) and the
+        newest ones, which is where "I'm working on this" claims and status updates are.
+        """
         resp = self._http.get(f"/repos/{repo}/issues/{number}")
         if resp.status_code == 404:
             raise httpx.HTTPStatusError(
@@ -221,20 +227,11 @@ class GitHubClient:
                 response=resp,
             )
         issue = data
-        comments = []
-        if issue.get("comments"):
-            c = self._http.get(
-                f"/repos/{repo}/issues/{number}/comments", params={"per_page": max_comments}
-            )
-            self._check(c)
-            comments = [
-                Comment(
-                    author=(x.get("user") or {}).get("login", "?"),
-                    created_at=x.get("created_at", ""),
-                    body=x.get("body") or "",
-                )
-                for x in c.json()
-            ]
+        comments: list[Comment] = []
+        skipped = head_len = 0
+        total = int(issue.get("comments") or 0)
+        if total:
+            comments, skipped, head_len = self._comments(repo, number, total, max_comments)
         return IssueThread(
             repo=repo,
             number=number,
@@ -246,40 +243,92 @@ class GitHubClient:
             total_comments=issue.get("comments", 0),
             comments=comments,
             linked_prs=self._linked_prs(repo, number),
+            skipped_after=head_len if skipped else -1,
+            skipped=skipped,
         )
+
+    def _comment_page(self, repo: str, number: int, per_page: int, page: int) -> list[Comment]:
+        c = self._http.get(
+            f"/repos/{repo}/issues/{number}/comments",
+            params={"per_page": per_page, "page": page},
+        )
+        self._check(c)
+        items = c.json()
+        return [
+            Comment(
+                author=(x.get("user") or {}).get("login", "?"),
+                created_at=x.get("created_at", ""),
+                body=x.get("body") or "",
+            )
+            for x in (items if isinstance(items, list) else [])
+            if isinstance(x, dict)
+        ]
+
+    def _comments(
+        self, repo: str, number: int, total: int, max_comments: int
+    ) -> tuple[list[Comment], int, int]:
+        """(comments, number skipped in the middle, how many come before the gap). The API
+        lists oldest first, so for a long thread fetch the first page and the last page(s)."""
+        if total <= max_comments:
+            return self._comment_page(repo, number, max_comments, 1), 0, 0
+        head = self._comment_page(repo, number, HEAD_COMMENTS, 1)
+        want = max_comments - HEAD_COMMENTS
+        last_page = -(-total // want)  # ceil
+        tail = self._comment_page(repo, number, want, last_page)
+        if len(tail) < want and last_page > 2:
+            # the last page can be nearly empty; the one before it fills the window
+            tail = self._comment_page(repo, number, want, last_page - 1) + tail
+        tail = tail[-want:]
+        return head + tail, max(total - len(head) - len(tail), 0), len(head)
 
     def linked_prs(self, repo: str, number: int) -> list[LinkedPR] | None:
         """Pull requests that reference an issue (None if GitHub couldn't say)."""
         return self._linked_prs(repo, number)
 
     def _linked_prs(self, repo: str, number: int) -> list[LinkedPR] | None:
-        """PRs that mention the issue (timeline cross-references). None if unavailable."""
+        """PRs that mention the issue (timeline cross-references). None if unavailable.
+
+        Follows up to TIMELINE_PAGES pages: on long-running issues the PR that fixed it is
+        often past the first 100 events.
+        """
         try:
-            resp = self._http.get(
-                f"/repos/{repo}/issues/{number}/timeline", params={"per_page": 100}
-            )
-            if not resp.is_success:
-                return None
-            events = resp.json()
-            if not isinstance(events, list):
-                return None  # not a timeline (proxy page, API change): "unknown", not a crash
-            prs: dict[str, LinkedPR] = {}
-            for ev in events:
-                if not isinstance(ev, dict):
-                    continue
-                src = (ev.get("source") or {}).get("issue") or {}
-                if ev.get("event") != "cross-referenced" or "pull_request" not in src:
-                    continue
-                merged = bool((src.get("pull_request") or {}).get("merged_at"))
-                prs[src["html_url"]] = LinkedPR(
-                    url=src["html_url"],
-                    title=src.get("title", ""),
-                    author=(src.get("user") or {}).get("login", "?"),
-                    state="merged" if merged else src.get("state", "?"),
-                )
-            return list(prs.values())
-        except httpx.HTTPError:
+            events: list = []
+            url: str | None = f"/repos/{repo}/issues/{number}/timeline"
+            params: dict | None = {"per_page": 100}
+            for _ in range(TIMELINE_PAGES):
+                resp = self._http.get(url, params=params)
+                if not resp.is_success:
+                    return None if not events else self._prs_from(events)
+                page = resp.json()
+                if not isinstance(page, list):
+                    return None  # not a timeline (proxy page, API change): "unknown", not a crash
+                events += page
+                url = (resp.links.get("next") or {}).get("url")
+                if not url:
+                    break
+                params = None  # the next-page URL carries its own query
+            return self._prs_from(events)
+        except (httpx.HTTPError, ValueError):
             return None
+
+    @staticmethod
+    def _prs_from(events: list) -> list[LinkedPR]:
+        prs: dict[str, LinkedPR] = {}
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            src = (ev.get("source") or {}).get("issue") or {}
+            url = src.get("html_url")
+            if ev.get("event") != "cross-referenced" or "pull_request" not in src or not url:
+                continue
+            merged = bool((src.get("pull_request") or {}).get("merged_at"))
+            prs[url] = LinkedPR(
+                url=url,
+                title=src.get("title", ""),
+                author=(src.get("user") or {}).get("login", "?"),
+                state="merged" if merged else src.get("state", "?"),
+            )
+        return list(prs.values())
 
 
 @dataclass
@@ -309,6 +358,8 @@ class IssueThread:
     total_comments: int
     comments: list[Comment]
     linked_prs: list[LinkedPR] | None  # None = couldn't check
+    skipped_after: int = -1  # index in `comments` after which `skipped` comments were left out
+    skipped: int = 0
 
     def render(self, body_chars: int = 3000, comment_chars: int = 800) -> str:
         def clip(text: str, n: int) -> str:
@@ -333,9 +384,16 @@ class IssueThread:
             lines += [f"- [{p.state}] {p.title} by @{p.author}: {p.url}" for p in self.linked_prs]
         shown = len(self.comments)
         lines += ["", f"## Comments ({self.total_comments})"]
-        if shown < self.total_comments:
+        if self.skipped:
+            lines.append(
+                f"(showing the first {self.skipped_after} and the newest "
+                f"{shown - self.skipped_after})"
+            )
+        elif shown < self.total_comments:
             lines.append(f"(showing the first {shown})")
-        for c in self.comments:
+        for i, c in enumerate(self.comments):
+            if self.skipped and i == self.skipped_after:
+                lines.append(f"- … {self.skipped} comment(s) in between not shown …")
             lines.append(f"- {c.created_at[:10]} @{c.author}: {clip(c.body, comment_chars)}")
         if not self.comments:
             lines.append("none")

@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+- Fix: `read_issue` on long threads (over 30 comments) showed only the oldest 30, hiding the
+  newest ones where "I'm working on this" claims usually are. It now shows the first 10 and the
+  newest 20, and says how many in between were left out
+- Fix: the linked-PR lookup (used by `read_issue` and the merged-fix check in `submit_brief`)
+  read only the first 100 timeline events; it now follows up to 3 pages, so a fix merged late in
+  a long-running issue is still found. A malformed timeline entry no longer raises
 
 ## [0.2.0] - 2026-11-28
 - **MIT license**; package metadata (license, URLs, classifiers) and `firstpr --version`
