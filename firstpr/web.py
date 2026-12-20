@@ -144,6 +144,7 @@ class Run:
     cancel: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
     last_seen: float = field(default_factory=time.time)  # last time an event stream was open
+    started_at: float = field(default_factory=time.time)
 
     def should_stop(self) -> bool:
         if not self.cancel.is_set() and time.time() - self.last_seen > ABANDON_SECONDS:
@@ -237,6 +238,7 @@ class RunManager:
                     "briefs": len(briefs),
                     "cost_usd": round(usage.cost_usd, 4),
                     "turns": usage.turns,
+                    "duration_s": round(time.time() - run.started_at, 1),
                 },
             )
         except Exception as e:  # report, don't crash the server; details stay in the server log
@@ -365,6 +367,25 @@ def create_app(settings: Settings | None = None, run_fn: Callable = run_agent) -
             req, client_ip(request, settings.trust_proxy, settings.client_ip_header)
         )
         return {"id": run.id}
+
+    @app.get("/api/runs/{run_id}")
+    def run_info(run_id: str):
+        """Lets a reloaded or shared page (?run=<id>) reconnect. Runs are kept in memory for
+        an hour after they finish; the id is the only key, so a link is as private as the id."""
+        run = manager.runs.get(run_id)
+        if not run:
+            raise HTTPException(404, "This run has expired or the server restarted.")
+        end = run.finished_at or time.time()
+        return {
+            "id": run.id,
+            "done": run.done,
+            "elapsed_s": round(end - run.started_at, 1),
+            "expires_in_s": (
+                round(run.finished_at + KEEP_FINISHED_SECONDS - time.time())
+                if run.finished_at
+                else None
+            ),
+        }
 
     @app.post("/api/runs/{run_id}/cancel")
     def cancel_run(run_id: str):

@@ -47,6 +47,11 @@ sequenceDiagram
 - **GitHub quota:** without a token GitHub allows 60 core requests/hour for the whole server.
   All runs share one `GitHubClient` with a 10-minute issue-search cache and a shared star-count
   cache, and `firstpr web` warns at startup when no token is set.
+- **Run links:** the page puts `?run=<id>` in its address when a run starts. On load it asks
+  `GET /api/runs/<id>` whether the run exists and is finished, then replays its events, so a
+  reload reconnects (within the 90-second abandon window for a run still going) and a copied
+  link shows the results to anyone who has it. The random id is the only key, and the page
+  sends `Referrer-Policy: no-referrer`, so the id doesn't leak to the GitHub links in a brief.
 - **State:** a dict of runs in memory. Each run keeps its event list, so a page refresh can
   replay it. Finished runs are kept for an hour, then dropped.
 

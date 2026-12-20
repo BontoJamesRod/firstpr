@@ -225,7 +225,8 @@ function listen(id) {
     s.replaceChildren();
     richText(s, d.summary || "Done.");
     const cost = d.cost_usd > 0 ? ` · about $${d.cost_usd.toFixed(2)}` : "";
-    s.append(el("p", `${d.briefs} brief${d.briefs === 1 ? "" : "s"} · ${d.turns} steps · ${fmtElapsed(Date.now() - startedAt)}${cost}`, "stats"));
+    const took = d.duration_s != null ? d.duration_s * 1000 : Date.now() - startedAt;
+    s.append(el("p", `${d.briefs} brief${d.briefs === 1 ? "" : "s"} · ${d.turns} steps · ${fmtElapsed(took)}${cost}`, "stats"));
     if (!d.briefs) setMessage("No issue held up this time. Try a broader profile or another language.");
   });
   source.addEventListener("error", (e) => {
@@ -270,6 +271,7 @@ form.addEventListener("submit", async (e) => {
       throw new Error(detail || `Request failed (${r.status})`);
     }
     runId = body.id;
+    rememberRun(runId);
     progress.hidden = false;
     document.body.classList.add("has-run");
     $("progress-title").textContent = "Working";
@@ -306,6 +308,60 @@ function syncIssueMode() {
 $("issue").addEventListener("input", syncIssueMode);
 syncIssueMode();
 
+// ---- Run links: ?run=<id> survives a reload and can be shared ------------------------------
+const RUN_ID = /^[A-Za-z0-9_-]{10,64}$/;
+
+function rememberRun(id) {
+  const url = new URL(location.href);
+  url.searchParams.set("run", id);
+  history.replaceState(null, "", url);
+  $("copy-link").hidden = false;
+}
+
+function forgetRun() {
+  const url = new URL(location.href);
+  url.searchParams.delete("run");
+  history.replaceState(null, "", url);
+  $("copy-link").hidden = true;
+}
+
+$("copy-link").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  try {
+    await navigator.clipboard.writeText(location.href);
+    btn.textContent = "Link copied";
+  } catch {
+    btn.textContent = "Copy the address bar";
+  }
+  setTimeout(() => { btn.textContent = "Copy link"; }, 2000);
+});
+
+async function resumeFromUrl() {
+  const id = new URLSearchParams(location.search).get("run");
+  if (!id) return;
+  if (!RUN_ID.test(id)) { forgetRun(); return; }
+  try {
+    const r = await fetch(`/api/runs/${encodeURIComponent(id)}`);
+    if (!r.ok) {
+      forgetRun();
+      setMessage("That run's results are gone: they're kept for about an hour, and a server restart clears them. Start a new run below.");
+      return;
+    }
+    const info = await r.json();
+    runId = id;
+    $("copy-link").hidden = false;
+    progress.hidden = false;
+    document.body.classList.add("has-run");
+    $("progress-title").textContent = info.done ? "Finished" : "Working";
+    startedAt = Date.now() - info.elapsed_s * 1000;
+    if (!info.done) {
+      setRunning(true);
+      startedAt = Date.now() - info.elapsed_s * 1000;  // setRunning resets the clock
+    }
+    listen(id);
+  } catch { /* offline or server asleep: the form still works */ }
+}
+
 $("how-toggle").addEventListener("click", (e) => {
   const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
   e.currentTarget.setAttribute("aria-expanded", String(open));
@@ -321,3 +377,5 @@ for (const chip of document.querySelectorAll(".chip")) {
 }
 
 refreshStatus();
+
+resumeFromUrl();

@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+- Web app: the page address now carries the run (`?run=<id>`), so reloading the page (or a
+  phone reloading the tab) reconnects to the run instead of losing it, and **Copy link** shares
+  the results, which stay available for about an hour. Expired links say so. New
+  `GET /api/runs/<id>`; the `done` event carries the run's duration
 - **Brief an issue you already picked:** `firstpr brief <issue-url>`, the web page's new *Issue*
   field, and `/brief-issue` (MCP prompt `brief_issue`) in Claude Code. Same agent and checks,
   no search; if the issue is claimed, already fixed or too big, the agent says so and suggests

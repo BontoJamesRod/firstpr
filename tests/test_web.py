@@ -377,3 +377,19 @@ def test_issue_url_mode_needs_no_profile_and_briefs_one():
 def test_bad_issue_urls_and_empty_requests_are_rejected(payload):
     c = TestClient(create_app(Settings(), run_fn=make_fake_run()))
     assert c.post("/api/runs", json=payload).status_code == 422
+
+
+def test_run_info_lets_a_reloaded_page_reconnect():
+    gate = threading.Event()
+    app = create_app(Settings(), run_fn=make_fake_run(gate=gate))
+    c = TestClient(app)
+    run_id = c.post("/api/runs", json={"profile": "beginner"}).json()["id"]
+    info = c.get(f"/api/runs/{run_id}").json()
+    assert info["done"] is False and info["expires_in_s"] is None and info["elapsed_s"] >= 0
+    gate.set()
+    wait_done(app, run_id)
+    info = c.get(f"/api/runs/{run_id}").json()
+    assert info["done"] is True and 0 < info["expires_in_s"] <= 3600
+    assert '"duration_s"' in c.get(f"/api/runs/{run_id}/events").text
+    r = c.get("/api/runs/not-a-real-run-id")
+    assert r.status_code == 404 and "expired" in r.json()["detail"]

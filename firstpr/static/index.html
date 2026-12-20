@@ -212,7 +212,7 @@
   .section-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
   h2 { margin: 0; font: 600 .8125rem/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
   .section-head .muted { font-size: .8125rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .section-head .btn { margin-left: auto; }
+  .section-head .head-actions { margin-left: auto; display: inline-flex; gap: 8px; }
   .live { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
   .is-running .live { animation: pulse 1.6s ease-in-out infinite; }
   .is-done .live { background: var(--text-3); }
@@ -385,7 +385,11 @@
       <span class="live" aria-hidden="true"></span>
       <h2 id="progress-title">Working</h2>
       <span id="elapsed" class="muted"></span>
-      <button id="stop" type="button" class="btn btn-quiet" hidden>Stop</button>
+      <span class="head-actions">
+        <button id="copy-link" type="button" class="btn btn-quiet" hidden
+          title="Results stay available for about an hour after the run ends">Copy link</button>
+        <button id="stop" type="button" class="btn btn-quiet" hidden>Stop</button>
+      </span>
     </div>
     <ol id="log" class="timeline" aria-live="polite"></ol>
     <div id="summary" class="summary"></div>
