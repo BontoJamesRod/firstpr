@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- Web page accessibility: an axe-core audit (WCAG 2.1 AA, light and dark, empty form through a
+  finished brief) found the faint gray text at 3.4:1 contrast in light mode and 4.3:1 on dark
+  panels; both now pass 4.5:1, and the audit reports no issues. The Issue, Language and Briefs
+  fields show a focus ring for keyboard users. A new test checks every text color against
+  every background so the contrast can't quietly regress
 - Web app: the page address now carries the run (`?run=<id>`), so reloading the page (or a
   phone reloading the tab) reconnects to the run instead of losing it, and **Copy link** shares
   the results, which stay available for about an hour. Expired links say so. New

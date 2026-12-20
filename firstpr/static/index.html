@@ -21,7 +21,7 @@
     --sunken: #f5f4f1;
     --text: #1b1a18;
     --text-2: #57554f;
-    --text-3: #8a8780;
+    --text-3: #706d68;  /* 4.7:1 or better on bg, surface and sunken (WCAG AA) */
     --line: #ebe9e4;
     --line-2: #dcd9d3;
     --ink: #1b1a18;
@@ -48,7 +48,7 @@
       --sunken: #232320;
       --text: #ecebe6;
       --text-2: #b3b1aa;
-      --text-3: #84827b;
+      --text-3: #8d8b84;  /* 4.6:1 or better on the dark backgrounds */
       --line: #2e2e2a;
       --line-2: #3a3a35;
       --ink: #ecebe6;
@@ -161,6 +161,8 @@
     font-size: .8125rem; color: var(--text-2);
   }
   .field label { white-space: nowrap; }
+  /* the inputs inside drop their own outline, so the pill shows which field has focus */
+  .field:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
   .field input, .field select {
     border: 0; background: transparent; color: var(--text); font: inherit; font-size: .875rem;
     height: 28px; outline: none; padding: 0 8px 0 0; font-size: .8125rem;
