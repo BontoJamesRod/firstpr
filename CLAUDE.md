@@ -17,10 +17,13 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/web.py` + `firstpr/static/`: v2 web app (`firstpr web`): FastAPI, SSE events, cost and rate
   limits; calls `run_agent` with sandbox and memory off. Frontend uses `textContent` only (never innerHTML)
 - `firstpr/doctor.py`: `firstpr doctor` setup checks (required ones fail, optional ones warn)
-- `firstpr/cli.py`: `find` (API agent, `--dry-run`), `search` (no LLM), `mcp` (MCP server), `web`, `setup-claude` (.mcp.json)
+- `firstpr/cli.py`: `find` (API agent, `--dry-run`), `brief <issue-url>` (one given issue), `search` (no LLM), `mcp` (MCP server), `web`, `setup-claude` (.mcp.json)
 - Both backends share `make_tools()`; never define a tool twice. MCP tools must raise MCP's
   `ToolError` (the `_mcp_errors` wrapper handles this) or the error text is hidden from the model
-- `.claude/commands/find-issues.md`: `/find-issues <free text>` slash command for Claude Code
+- `.claude/commands/find-issues.md`, `brief-issue.md`: `/find-issues <free text>` and
+  `/brief-issue <url> [who you are]` slash commands for Claude Code
+- One-issue mode: `run_agent(issue_url=...)` swaps `build_task` for `build_issue_task`; URLs go
+  through `canonical_issue_url` (github.com issues only, rebuilt from parts) before any prompt
 - `tests/`: offline tests (no network, no API key; fake GitHub with `httpx.MockTransport`)
 
 ## Gotchas found in real runs

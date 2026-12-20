@@ -81,7 +81,7 @@ def test_submit_brief_writes_files(server, tmp_path):
 
 def test_find_issues_prompt(server):
     prompts = run(server.list_prompts())
-    assert [p.name for p in prompts] == ["find_issues"]
+    assert [p.name for p in prompts] == ["find_issues", "brief_issue"]
     request = "beginner, comfortable with Python, 2 issues"
     result = run(server.get_prompt("find_issues", {"request": request}))
     body = json.dumps(result.model_dump(), default=str)

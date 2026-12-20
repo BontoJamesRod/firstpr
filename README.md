@@ -85,6 +85,11 @@ The model decides which tool to call next, sees the result, and keeps going unti
 | **CLI** | free with a Gemini or Groq key | `firstpr find --profile "beginner, knows Python"` |
 | **Your own web app** | same as CLI | `firstpr web`, then open http://127.0.0.1:8000 |
 
+**Already found an issue?** Get a brief for that one instead of a search: paste its URL into the
+web page's *Issue* field, run `firstpr brief https://github.com/owner/repo/issues/123`, or type
+`/brief-issue <url> <who you are>` in Claude Code. It reads the thread first, and if the work is
+taken or already fixed it says so (and what to do instead) rather than writing a brief.
+
 ```bash
 git clone https://github.com/BontoJamesRod/firstpr.git && cd firstpr
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\Activate.ps1

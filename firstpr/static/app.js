@@ -196,7 +196,8 @@ function setRunning(running) {
   progress.classList.toggle("is-running", running);
   progress.classList.toggle("is-done", !running);
   go.disabled = running;
-  for (const id of ["profile", "language", "count"]) $(id).disabled = running;
+  for (const id of ["profile", "language", "count", "issue"]) $(id).disabled = running;
+  if (!running) syncIssueMode();  // keep the count locked while an issue URL is filled in
   stop.hidden = !running;
   clearInterval(timer);
   if (running) {
@@ -260,6 +261,7 @@ form.addEventListener("submit", async (e) => {
         profile: $("profile").value.trim(),
         language: $("language").value.trim(),
         count: Number($("count").value),
+        issue_url: $("issue").value.trim(),
       }),
     });
     const body = await r.json();
@@ -287,6 +289,22 @@ stop.addEventListener("click", async () => {
   appendLog("⏹ stopping after the current step…");
   try { await fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }); } finally { stop.disabled = false; }
 });
+
+// A pasted issue URL switches the form to "brief this one issue": no search, one brief, and the
+// profile becomes optional (docs/design/brief-one-issue.md).
+const PROFILE_HINT = $("profile").placeholder;
+function syncIssueMode() {
+  const has = $("issue").value.trim() !== "";
+  $("profile").required = !has;
+  $("profile").placeholder = has
+    ? "Optional: a line about you, so the brief can say why this issue fits you"
+    : PROFILE_HINT;
+  $("count").disabled = has;
+  if (has) $("count").value = "1";
+  go.textContent = has ? "Brief this issue" : "Find my first PR";
+}
+$("issue").addEventListener("input", syncIssueMode);
+syncIssueMode();
 
 $("how-toggle").addEventListener("click", (e) => {
   const open = e.currentTarget.getAttribute("aria-expanded") !== "true";

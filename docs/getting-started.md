@@ -115,6 +115,8 @@ claude
   > Don't use `/mcp__firstpr__find_issues` with several arguments in Claude Code: it splits
   > arguments on spaces and ignores quotes. `/find-issues` passes your whole text through.
   > Other MCP clients can use the `find_issues` prompt, which takes one `request` argument.
+- Already picked an issue? `/brief-issue https://github.com/owner/repo/issues/123 beginner who
+  knows Python` briefs that one issue (the `brief_issue` MCP prompt does the same).
 
 Briefs land in `briefs/<timestamp>/` as they're submitted. The *Claude Desktop* app's
 Claude Code sessions in this folder pick up `.mcp.json` too.
@@ -212,6 +214,19 @@ folder whenever you like.
 | `--workspace` | `~/.firstpr/workspaces` | Where repos get cloned. Kept short on purpose: Windows paths over 260 characters break clones |
 | `--out` | `briefs` | Where briefs get written |
 | `--dry-run` | off | Show the task and preview matching issues, without calling Claude (no API key needed) |
+
+### `firstpr brief <issue-url>`, for an issue you already picked
+Skips the search: reads that issue's thread, clones its repo, checks it against the code and
+writes one brief. If someone has claimed it, a merged pull request already fixed it, or it's
+far too big for a first contribution, you get an explanation and a suggestion instead of a
+brief. Takes `--profile` (optional: lets the brief say why the issue fits you) and the same
+`--provider`, `--model`, `--effort`, `--max-iterations`, `--workspace`, `--out` and
+`--no-sandbox` options as `find`. Any `github.com/.../issues/N` link works, including ones with
+`#issuecomment-...` on the end.
+
+```bash
+firstpr brief https://github.com/pytorch/ignite/issues/3940 --profile "knows Python, new to PyTorch"
+```
 
 ### `firstpr mcp` and `firstpr setup-claude`
 | Command | Meaning |

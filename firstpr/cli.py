@@ -49,6 +49,24 @@ def cmd_find_dry_run(args: argparse.Namespace) -> int:
 def cmd_find(args: argparse.Namespace) -> int:
     if args.dry_run:
         return cmd_find_dry_run(args)
+    return _run_cli_agent(args)
+
+
+def cmd_brief(args: argparse.Namespace) -> int:
+    """Brief one issue the developer already picked (docs/design/brief-one-issue.md)."""
+    from .agent import canonical_issue_url
+
+    try:
+        url = canonical_issue_url(args.issue)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    print(f"Briefing {url}")
+    args.count = 1
+    return _run_cli_agent(args, issue_url=url)
+
+
+def _run_cli_agent(args: argparse.Namespace, issue_url: str | None = None) -> int:
     from .providers import ProviderError, default_provider, missing_key_message
 
     try:
@@ -75,6 +93,7 @@ def cmd_find(args: argparse.Namespace) -> int:
             on_brief=writer,
             provider=provider,
             model=args.model,
+            issue_url=issue_url,
         )
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
@@ -300,34 +319,51 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", action="version", version=f"firstpr {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
+    def add_run_options(cmd: argparse.ArgumentParser) -> None:
+        """Options shared by every command that runs the agent (find, brief)."""
+        cmd.add_argument(
+            "--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"]
+        )
+        cmd.add_argument("--max-iterations", type=int, default=40)
+        cmd.add_argument(
+            "--provider",
+            default=None,
+            choices=["anthropic", "gemini", "groq", "openrouter"],
+            help="model provider (default: whichever API key is in .env; gemini and groq are free)",
+        )
+        cmd.add_argument(
+            "--model", default=None, help="model id for --provider (default: picked automatically)"
+        )
+        cmd.add_argument(
+            "--workspace",
+            default=None,
+            help="where repos get cloned (default ~/.firstpr/workspaces)",
+        )
+        cmd.add_argument("--out", default="briefs", help="where briefs get written")
+        cmd.add_argument(
+            "--no-sandbox", action="store_true", help="never run project code, even if Docker is up"
+        )
+
     f = sub.add_parser("find", help="run the agent to find and brief issues for you")
     f.add_argument("--profile", required=True, help='e.g. "beginner, knows Python and some Flask"')
     f.add_argument("--language", default="", help="preferred repo language, e.g. python")
     f.add_argument("--count", type=int, default=3, help="number of briefs to produce")
-    f.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
-    f.add_argument("--max-iterations", type=int, default=40)
-    f.add_argument(
-        "--provider",
-        default=None,
-        choices=["anthropic", "gemini", "groq", "openrouter"],
-        help="model provider (default: whichever API key is in .env; gemini and groq are free)",
-    )
-    f.add_argument(
-        "--model", default=None, help="model id for --provider (default: picked automatically)"
-    )
-    f.add_argument(
-        "--workspace", default=None, help="where repos get cloned (default ~/.firstpr/workspaces)"
-    )
-    f.add_argument("--out", default="briefs", help="where briefs get written")
-    f.add_argument(
-        "--no-sandbox", action="store_true", help="never run project code, even if Docker is up"
-    )
+    add_run_options(f)
     f.add_argument(
         "--dry-run",
         action="store_true",
         help="show the task and preview matching issues without calling Claude (no API key needed)",
     )
     f.set_defaults(func=cmd_find)
+
+    b = sub.add_parser(
+        "brief", help="brief one issue you already picked: still open? which files? how to start?"
+    )
+    b.add_argument("issue", help="the issue's URL, e.g. https://github.com/owner/repo/issues/123")
+    b.add_argument("--profile", default="", help="who you are (optional), for the 'fits you' part")
+    b.add_argument("--language", default="", help=argparse.SUPPRESS)
+    add_run_options(b)
+    b.set_defaults(func=cmd_brief)
 
     s = sub.add_parser("search", help="search issues without the agent (no API key needed)")
     s.add_argument("keywords", nargs="?", default="")

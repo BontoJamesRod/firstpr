@@ -347,3 +347,33 @@ def test_oversized_and_unsized_bodies_are_rejected_before_reading():
     # normal requests and body-less POSTs still work
     assert c.post("/api/runs", json={"profile": "beginner"}).status_code == 201
     assert c.post("/api/runs/nope/cancel").status_code == 404
+
+
+def test_issue_url_mode_needs_no_profile_and_briefs_one():
+    calls = []
+    app = create_app(Settings(runs_per_ip=10), run_fn=make_fake_run(calls=calls))
+    c = TestClient(app)
+    r = c.post(
+        "/api/runs", json={"issue_url": "https://github.com/acme/demo/issues/7#top", "count": 3}
+    )
+    assert r.status_code == 201
+    wait_done(app, r.json()["id"])
+    assert calls[0]["issue_url"] == "https://github.com/acme/demo/issues/7"
+    assert calls[0]["count"] == 1
+    # normal search runs pass no issue
+    wait_done(app, c.post("/api/runs", json={"profile": "beginner"}).json()["id"])
+    assert calls[1]["issue_url"] is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"issue_url": "https://github.com/acme/demo/pull/7"},
+        {"issue_url": "https://evil.example/github.com/a/b/issues/1"},
+        {"profile": "", "issue_url": ""},
+        {"profile": "ab"},
+    ],
+)
+def test_bad_issue_urls_and_empty_requests_are_rejected(payload):
+    c = TestClient(create_app(Settings(), run_fn=make_fake_run()))
+    assert c.post("/api/runs", json=payload).status_code == 422

@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- **Brief an issue you already picked:** `firstpr brief <issue-url>`, the web page's new *Issue*
+  field, and `/brief-issue` (MCP prompt `brief_issue`) in Claude Code. Same agent and checks,
+  no search; if the issue is claimed, already fixed or too big, the agent says so and suggests
+  what to do instead of writing a brief. Only github.com issue URLs are accepted, and they're
+  rebuilt from their parts before reaching the prompt
 - **Safer briefs for beginners:** the agent is told to treat issue, comment and repository text
   as data, never as instructions, and to take setup commands only from the project's own docs.
   A setup or approach step that pipes a download into a shell, runs decoded text, or deletes a

@@ -41,6 +41,8 @@ Design: [design/v1-docker-sandbox.md](design/v1-docker-sandbox.md)
 - [x] `--dry-run` that shows the task and previews matching issues without spending API tokens
 - [x] Print token usage and estimated cost at the end of each run
 - [x] Prompt caching on the system prompt, tools and conversation, for cheaper long runs
+- [x] `firstpr doctor`: checks the setup and says how to fix gaps
+- [x] Brief an issue you already picked (`firstpr brief <url>`, web *Issue* field, `/brief-issue`)
 
 ## v2: web app
 Design: [design/v2-web-app.md](design/v2-web-app.md)
@@ -58,7 +60,7 @@ Design: [design/v2-web-app.md](design/v2-web-app.md)
       issue search and threads hidden so it can't look the answer up
 - [x] Metrics: **file-hit rate** with a 95% interval, top-1, recall, precision, time, cost
 - [x] Hard set: 25 issues that don't name the file (`--hard`); folder credit for created files
-- [ ] A/B: `CODE_SEARCH_TIPS` vs baseline on the hard set (stopped at the usage limit; resume)
+- [x] A/B: `CODE_SEARCH_TIPS` vs baseline on the hard set ([results](eval-results.md)); a "1-3 files" precision variant was also tried and not kept
 - [ ] Grow the dataset to 100+ issues
 - [x] Pilot results linked from the README ([docs/eval-results.md](eval-results.md)): 3/3
 

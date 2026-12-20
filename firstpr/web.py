@@ -22,9 +22,9 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from .agent import PRICE_PER_MTOK, Brief, Usage, run_agent
+from .agent import PRICE_PER_MTOK, Brief, Usage, canonical_issue_url, run_agent
 from .github import GitHubClient
 
 log = logging.getLogger("firstpr.web")
@@ -114,9 +114,25 @@ class Settings:
 
 
 class RunRequest(BaseModel):
-    profile: str = Field(min_length=3, max_length=500)
+    profile: str = Field(default="", max_length=500)
     language: str = Field(default="", max_length=30, pattern=r"^[A-Za-z0-9+#.\- ]*$")
     count: int = Field(default=1, ge=1, le=3)
+    # Brief this one issue instead of searching (docs/design/brief-one-issue.md)
+    issue_url: str = Field(default="", max_length=300)
+
+    @model_validator(mode="after")
+    def _profile_or_issue(self) -> RunRequest:
+        if self.issue_url.strip():
+            try:
+                self.issue_url = canonical_issue_url(self.issue_url)
+            except ValueError as e:
+                raise ValueError(
+                    "issue_url must look like https://github.com/owner/repo/issues/123"
+                ) from e
+            self.count = 1
+        elif len(self.profile.strip()) < 3:
+            raise ValueError("tell us a little about yourself, or paste an issue URL")
+        return self
 
 
 @dataclass
@@ -212,6 +228,7 @@ class RunManager:
                 github=self.github,
                 provider=self.settings.provider,
                 model=self.settings.model,
+                issue_url=req.issue_url or None,
             )
             run.emit(
                 "done",

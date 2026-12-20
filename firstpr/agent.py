@@ -296,6 +296,42 @@ def build_task(profile: str, count: int = 3, language: str = "") -> str:
     )
 
 
+def canonical_issue_url(url: str) -> str:
+    """'https://github.com/a/b/issues/7#issuecomment-1' -> 'https://github.com/a/b/issues/7'.
+
+    Raises ValueError for anything that isn't a github.com issue URL. The task embeds the
+    rebuilt URL, never the raw text, so nothing else can ride along into the prompt.
+    """
+    text = (url or "").strip()
+    issue_id = issue_id_from_url(text)
+    if not issue_id or not re.match(r"^(https?://)?(www\.)?github\.com/", text, re.I):
+        raise ValueError(
+            f"not a GitHub issue URL: {url!r} (expected https://github.com/owner/repo/issues/123)"
+        )
+    repo, _, number = issue_id.partition("#")
+    return f"https://github.com/{repo}/issues/{int(number)}"
+
+
+def build_issue_task(issue_url: str, profile: str = "", language: str = "") -> str:
+    """The user message for briefing one issue the developer already picked."""
+    url = canonical_issue_url(issue_url)
+    who = (
+        f"Developer profile: {profile.strip()}\n"
+        if profile.strip()
+        else "No developer profile was given: write `fit_reason` for a newcomer to this project.\n"
+    )
+    return (
+        f"The developer already picked an issue and wants a starter brief for it: {url}\n"
+        + who
+        + (f"Preferred language: {language}\n" if language else "")
+        + "Don't search for other issues. Read this one with `read_issue`, clone its repository, "
+        "check it against the code as usual, and submit one brief for it. If the work is already "
+        "claimed by someone else, already fixed by a merged pull request, or far too big for a "
+        "newcomer, don't submit a brief: say why in your final summary and what the developer "
+        "could do instead (an unclaimed part, or what to ask the maintainers)."
+    )
+
+
 def make_tools(
     gh: GitHubClient,
     ws: Workspace,
@@ -597,6 +633,7 @@ def run_agent(
     provider: str = "anthropic",
     model: str | None = None,
     chat_client=None,
+    issue_url: str | None = None,
 ) -> tuple[list[Brief], str, Usage]:
     """Run the agent. Returns (briefs, final summary text, token usage).
 
@@ -606,7 +643,15 @@ def run_agent(
 
     `provider` other than "anthropic" ("gemini", "groq", "openrouter") runs the same tools
     through the OpenAI-compatible loop in providers.py, which works on free API keys.
+
+    `issue_url` briefs that one issue instead of searching (`count` is ignored); see
+    docs/design/brief-one-issue.md. An invalid URL raises ValueError before anything runs.
     """
+    task = (
+        build_issue_task(issue_url, profile, language)
+        if issue_url
+        else build_task(profile, count, language)
+    )
     briefs: list[Brief] = []
     sandbox = Sandbox() if use_sandbox and Sandbox.available() else None
     log("🐳 Docker sandbox: on" if sandbox else "📖 Docker sandbox: off (read-only verification)")
@@ -620,8 +665,6 @@ def run_agent(
         sandbox=sandbox,
         memory=memory,
     )
-
-    task = build_task(profile, count, language)
 
     if provider != "anthropic":
         return _run_openai_compatible(

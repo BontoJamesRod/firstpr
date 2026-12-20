@@ -168,6 +168,8 @@
   .field input { width: 96px; }
   .field input::placeholder { color: var(--text-3); }
   .field select { cursor: pointer; padding-right: 4px; }
+  .field-issue input { width: 150px; }
+  .field select:disabled { opacity: .45; cursor: not-allowed; }
   .spacer { flex: 1; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -184,6 +186,8 @@
   .btn-quiet:disabled { opacity: .5; cursor: not-allowed; }
   @media (max-width: 560px) {
     .composer-bar { padding: 8px 12px 12px; }
+    .field-issue { flex: 1 1 100%; }
+    .field-issue input { width: 100%; }
     .spacer { display: none; }
     .btn-primary { width: 100%; }
   }
@@ -339,6 +343,11 @@
     <textarea id="profile" maxlength="500" required rows="3"
       placeholder="e.g. Student, comfortable with Python, used Flask once, curious about developer tools"></textarea>
     <div class="composer-bar">
+      <div class="field field-issue">
+        <label for="issue">Issue</label>
+        <input id="issue" type="url" inputmode="url" maxlength="300" placeholder="Paste a URL (optional)"
+          aria-describedby="issue-hint">
+      </div>
       <div class="field">
         <label for="language">Language</label>
         <input id="language" maxlength="30" placeholder="Any">
@@ -359,6 +368,8 @@
     <button type="button" id="how-toggle" class="how-toggle" aria-expanded="false" aria-controls="how">How it works</button>
   </div>
 
+  <p id="issue-hint" class="sr-only">Already found an issue? Paste its GitHub URL to get a brief for
+    that issue instead of a search. "About you" becomes optional.</p>
   <div id="msg" class="msg" role="status"></div>
 
   <section id="how" class="how" aria-label="How it works" hidden>

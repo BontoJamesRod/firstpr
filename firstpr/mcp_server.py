@@ -17,9 +17,15 @@ from anthropic.lib.tools import ToolError as AnthropicToolError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 
-from .agent import SYSTEM_PROMPT, BriefWriter, make_tools
+from .agent import (
+    SYSTEM_PROMPT,
+    BriefWriter,
+    build_issue_task,
+    canonical_issue_url,
+    make_tools,
+)
 from .github import GitHubClient
-from .memory import Memory, enabled_by_env
+from .memory import ISSUE_URL_RE, Memory, enabled_by_env
 from .sandbox import Sandbox
 from .workspace import Workspace
 
@@ -114,6 +120,31 @@ def build_server(
             + "\n\nWork out their profile, how many issues (default 1) and preferred language"
             " (if any) from it, then find and verify that many issues and submit a brief for each."
         )
+
+    @server.prompt(
+        name="brief_issue",
+        description="Brief one GitHub issue you already picked: still open? where to start?",
+    )
+    def brief_issue(request: str) -> str:
+        """Brief one issue the developer already found.
+
+        Args:
+            request: The issue URL, optionally followed by who you are, e.g.
+                "https://github.com/owner/repo/issues/12 beginner who knows Python".
+        """
+        match = ISSUE_URL_RE.search(request or "")
+        if not match:
+            return (
+                "The developer wants a FirstPR brief for one GitHub issue but didn't include its "
+                "URL. Ask them for it (https://github.com/owner/repo/issues/123), then follow "
+                "the workflow below.\n\n" + SYSTEM_PROMPT
+            )
+        url = canonical_issue_url("https://" + match.group(0))
+        # The word holding the URL (with any scheme, #anchor or ?query) is the issue; the
+        # other words are the profile.
+        words = request.split()
+        profile = " ".join(w for w in words if not ISSUE_URL_RE.search(w)).strip(" ,;:-")
+        return SYSTEM_PROMPT + "\n\n" + build_issue_task(url, profile)
 
     return server
 

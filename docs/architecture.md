@@ -47,7 +47,8 @@ flowchart TB
   `MCPServer.add_tool`, so the schema comes from the same type hints and docstring. A small
   wrapper converts our `ToolError` into MCP's `ToolError`; MCP forwards the message of its own
   error type only, and anything else reaches the model as a bare "Error executing tool". The
-  system prompt is exposed as the MCP prompt `find_issues` and as the server's instructions.
+  system prompt is exposed as the MCP prompt `find_issues` and as the server's instructions;
+  `brief_issue` starts a run for one given issue ([design](design/brief-one-issue.md)).
   Briefs are written to disk the moment they're submitted.
 - **Backend B:** the SDK tool runner drives the loop described below.
 - **Backend C:** `providers.py` runs the same loop over any OpenAI-compatible API, so free-tier
