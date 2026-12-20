@@ -287,6 +287,28 @@ firstpr eval score evals/runs/<run>    # re-score a run; writes results.md
 - `eval run` needs the Claude Code CLI logged in (step 4A). Each case takes a few minutes and uses
   subscription usage, so start with `--limit 5`. `--resume <run folder>` continues a stopped run.
 
+### Growing the hard set to 100 issues
+
+The published numbers come from `evals/dataset-hard.jsonl` (issues whose text doesn't name the
+file to change). One command tops it up:
+
+```bash
+gh auth login                                   # once: 5,000 GitHub requests/hour instead of 60
+firstpr eval grow --target 100                  # adds hard cases until there are 100
+```
+
+- It rotates through Python, TypeScript, JavaScript, Go, Rust and Java, always filling the
+  least-represented language next, and keeps at most 2 cases per repository, counting the
+  cases already in the file. `--languages python,go` picks your own list.
+- Each batch is written straight away. If it stops (rate limit, Ctrl+C, a GitHub error), run the
+  same command again and it continues. It stops at once, with an explanation, if GitHub refuses
+  the lookups (a token that can't read repositories).
+- Expect roughly 10-20 minutes with a token: only about one closed issue in five qualifies as
+  "hard", and each candidate costs 3 GitHub requests. No AI usage is spent building the set.
+- When it finishes, it prints the `eval run` command for the next step: `--resume` with your last
+  run folder runs only the new cases (about $0.26 each on a Claude subscription); a fresh run
+  re-scores all of them.
+
 ## Cost and time
 
 **Free keys (Gemini, Groq):** $0, but rate-limited. On Groq's free tier a run takes roughly

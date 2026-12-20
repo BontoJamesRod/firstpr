@@ -177,6 +177,58 @@ def cmd_eval_build(args: argparse.Namespace) -> int:
     return 0 if cases else 1
 
 
+COST_PER_CASE_USD = 0.26  # Claude Code's reported cost per case in the published runs
+
+
+def cmd_eval_grow(args: argparse.Namespace) -> int:
+    from .evals import GROW_LANGUAGES, grow_dataset
+
+    gh = GitHubClient()
+    if not gh.authenticated:
+        print(
+            "note: no GitHub token found. Checking one candidate takes about 3 requests and only "
+            "1 in 5 or so qualifies, so 60 requests/hour adds roughly 3-4 cases an hour. Run "
+            "`gh auth login` (or set GITHUB_TOKEN) first: with a token it's 5,000/hour.",
+            file=sys.stderr,
+        )
+    path = Path(args.dataset)
+    langs = tuple(x.strip().lower() for x in args.languages.split(",") if x.strip())
+    result = grow_dataset(
+        gh,
+        path,
+        target=args.target,
+        languages=langs or GROW_LANGUAGES,
+        label=args.label,
+        min_stars=args.min_stars,
+        hard=not args.easy,
+    )
+    mix = ", ".join(
+        f"{k} {v}" for k, v in sorted(result.by_language.items(), key=lambda kv: -kv[1])
+    )
+    print(f"\n{result.added} case(s) added; {path} now has {result.total} ({mix})")
+    why = {
+        "target": f"Reached the target of {args.target}.",
+        "rate_limit": f"Stopped at GitHub's rate limit: {result.detail}\nRun the same command "
+        "again after it resets to continue; nothing found so far is lost.",
+        "exhausted": "Stopped: every language's search results have been checked. Add languages "
+        'with --languages, or try --label "help wanted".',
+        "github_error": f"Stopped on a GitHub error: {result.detail}\nOnce that's fixed, run the "
+        "same command again: it continues where it stopped.",
+    }[result.stopped]
+    print(why)
+    if result.added:
+        print(
+            "\nNext, run the agent on the dataset (uses your Claude Code subscription, about "
+            f"${COST_PER_CASE_USD:.2f} and a minute per case):\n"
+            f"  only the new cases: firstpr eval run --dataset {path} --resume <your last run "
+            f"folder in evals/runs>   (about ${result.added * COST_PER_CASE_USD:.0f})\n"
+            f"  all {result.total} cases:     firstpr eval run --dataset {path}   "
+            f"(about ${result.total * COST_PER_CASE_USD:.0f})\n"
+            "It stops cleanly at your usage limit; --resume <run folder> continues later."
+        )
+    return 0 if result.stopped == "target" or result.added else 1
+
+
 def cmd_eval_run(args: argparse.Namespace) -> int:
     from .evals import load_dataset, run_eval, score_run
 
@@ -396,6 +448,23 @@ def main(argv: list[str] | None = None) -> int:
     eb.add_argument("--out", default="evals/dataset.jsonl")
     eb.add_argument("--append", action="store_true", help="add to an existing dataset")
     eb.set_defaults(func=cmd_eval_build)
+    eg = evs.add_parser(
+        "grow", help="add hard cases until the dataset reaches --target, balanced by language"
+    )
+    eg.add_argument("--target", type=int, default=100, help="total cases wanted (default 100)")
+    eg.add_argument("--dataset", default="evals/dataset-hard.jsonl")
+    eg.add_argument(
+        "--languages",
+        default="",
+        help="comma-separated, least-represented first (default: python, typescript, "
+        "javascript, go, rust, java)",
+    )
+    eg.add_argument("--label", default="good first issue")
+    eg.add_argument("--min-stars", type=int, default=50, help="skip repos with fewer stars")
+    eg.add_argument(
+        "--easy", action="store_true", help="also keep issues that name the file to change"
+    )
+    eg.set_defaults(func=cmd_eval_grow)
     er = evs.add_parser("run", help="run the agent on the dataset via Claude Code (`claude -p`)")
     er.add_argument("--dataset", default="evals/dataset.jsonl")
     er.add_argument("--limit", type=int, default=0, help="only the first N cases")

@@ -12,7 +12,8 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/mcp_server.py`: the same tools + `find_issues` prompt over MCP (`mcp` 2.x `MCPServer`)
 - `firstpr/memory.py`: ~/.firstpr/memory.json of briefed/taken/rejected issues; annotates search
   results, recorded by submit_brief; off in eval mode and when FIRSTPR_MEMORY=off
-- `firstpr/evals.py`: `firstpr eval build|run|score` (dataset of fixed issues, `claude -p` runner, scoring)
+- `firstpr/evals.py`: `firstpr eval build|grow|run|score` (dataset of fixed issues, `claude -p` runner,
+  scoring); `grow_dataset` tops a dataset up to a target, balanced by language, resumable
 - `firstpr/sandbox.py`: Docker sandbox behind `run_command` (only offered when Docker is up; tests fake the docker CLI)
 - `firstpr/web.py` + `firstpr/static/`: v2 web app (`firstpr web`): FastAPI, SSE events, cost and rate
   limits; calls `run_agent` with sandbox and memory off. Frontend uses `textContent` only (never innerHTML)

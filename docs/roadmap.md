@@ -61,7 +61,7 @@ Design: [design/v2-web-app.md](design/v2-web-app.md)
 - [x] Metrics: **file-hit rate** with a 95% interval, top-1, recall, precision, time, cost
 - [x] Hard set: 25 issues that don't name the file (`--hard`); folder credit for created files
 - [x] A/B: `CODE_SEARCH_TIPS` vs baseline on the hard set ([results](eval-results.md)); a "1-3 files" precision variant was also tried and not kept
-- [ ] Grow the dataset to 100+ issues
+- [ ] Grow the dataset to 100+ issues: `firstpr eval grow --target 100` does it in one command (needs a GitHub token; run on your own machine)
 - [x] Pilot results linked from the README ([docs/eval-results.md](eval-results.md)): 3/3
 
 **Done when:** the README shows real numbers, e.g. "names the right file in 72% of issues".

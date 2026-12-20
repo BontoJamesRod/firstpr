@@ -140,19 +140,54 @@ def build_dataset(
     min_stars: int = 50,
     hard: bool = False,
     max_pages: int = 5,
+    start_page: int = 1,
+    repo_counts: dict[str, int] | None = None,
+    on_rate_limit: Callable[[str], None] | None = None,
+    skipped_ids: set[str] | None = None,
+    page_sizes: list[int] | None = None,
+    api_errors: list[int] | None = None,
 ) -> list[EvalCase]:
     """With `hard`, keep only issues whose text doesn't name a file the fix changed, so the
-    agent has to find the code itself (see gold_named_in_issue)."""
+    agent has to find the code itself (see gold_named_in_issue).
+
+    `repo_counts` carries the per-repo cap (2 cases) across calls, so appending to a dataset
+    can't pile cases onto one repo; it's updated in place. `start_page` lets later passes read
+    deeper search results. `on_rate_limit` is called (with GitHub's message) when a rate limit
+    stops the build early, so callers can tell "stopped" from "ran out of issues".
+    `skipped_ids` collects issues checked and rejected, so a later pass doesn't pay the three
+    API calls per issue to reject them again (pass the same set in `exclude_ids`).
+    `page_sizes` collects how many results each search page held; a short page means the
+    results end there. `api_errors` collects the HTTP status of each lookup GitHub refused.
+    """
     q = f'is:issue is:closed reason:completed linked:pr label:"{label}"' + (
         f" language:{language}" if language else ""
     )
     cases: list[EvalCase] = []
-    seen_repos: dict[str, int] = {}
-    page = 1
-    while len(cases) < limit and page <= max_pages:
-        items = gh.get_json(
-            "/search/issues", {"q": q, "per_page": 50, "page": page, "sort": "updated"}
-        ).get("items", [])
+    seen_repos = repo_counts if repo_counts is not None else {}
+
+    def rate_limited(e: httpx.HTTPStatusError) -> bool:
+        if "rate limit" not in str(e):
+            return False
+        log(f"stopping: {e}")
+        if on_rate_limit:
+            on_rate_limit(str(e))
+        return True
+
+    refused_in_a_row = 0
+    page = start_page
+    while len(cases) < limit and page < start_page + max_pages:
+        try:
+            items = gh.get_json(
+                "/search/issues", {"q": q, "per_page": 50, "page": page, "sort": "updated"}
+            ).get("items", [])
+        except httpx.HTTPStatusError as e:
+            if rate_limited(e):
+                return cases
+            if e.response.status_code == 422:  # past GitHub's 1,000-result search window
+                break
+            raise
+        if page_sizes is not None:
+            page_sizes.append(len(items))
         if not items:
             break
         if min_stars:
@@ -175,16 +210,141 @@ def build_dataset(
                 if case and hard and gold_named_in_issue(case):
                     case, why = None, "issue names the file (not hard)"
             except httpx.HTTPStatusError as e:
-                if "rate limit" in str(e):
-                    log(f"stopping: {e}")
+                if rate_limited(e):
                     return cases
                 case, why = None, f"API error {e.response.status_code}"
+                if api_errors is not None:
+                    api_errors.append(e.response.status_code)
+                refused_in_a_row += 1
+            else:
+                refused_in_a_row = 0
             log(f"{'+' if case else '-'} {case_id}: {why}")
+            if refused_in_a_row >= MAX_REFUSED_IN_A_ROW:
+                log(f"stopping: GitHub refused {refused_in_a_row} lookups in a row")
+                return cases
+            if not case and skipped_ids is not None and not why.startswith("API error"):
+                skipped_ids.add(case_id)
             if case:
                 cases.append(case)
                 seen_repos[repo] = seen_repos.get(repo, 0) + 1
         page += 1
     return cases
+
+
+MAX_REFUSED_IN_A_ROW = 10  # a token or network that can't read repos: stop, don't try 1,000
+GROW_LANGUAGES = ("python", "typescript", "javascript", "go", "rust", "java")
+GROW_BATCH = 5  # cases per pass, then the least-represented language goes next
+GROW_PAGES_PER_PASS = 2  # 50 results a page
+SEARCH_PAGE_LIMIT = 20  # GitHub search returns at most 1,000 results (20 pages of 50)
+
+
+@dataclass
+class GrowResult:
+    added: int
+    total: int
+    stopped: str  # "target", "rate_limit", "exhausted" or "github_error"
+    by_language: dict[str, int]
+    detail: str = ""
+
+
+def grow_dataset(
+    gh: GitHubClient,
+    path: Path,
+    target: int = 100,
+    languages: tuple[str, ...] = GROW_LANGUAGES,
+    label: str = "good first issue",
+    min_stars: int = 50,
+    hard: bool = True,
+    log: Callable[[str], None] = print,
+) -> GrowResult:
+    """Append cases to `path` until it holds `target` of them.
+
+    Each pass takes the least-represented language, so the set stays balanced across
+    languages, and reads deeper search pages when a language's first results are used up. The
+    two-cases-per-repo cap covers the cases already in the file. Every pass is written to disk
+    straight away, so stopping (Ctrl+C, a rate limit) keeps what was found; run it again to
+    continue.
+    """
+    existing = load_dataset(path) if path.exists() else []
+    ids = {c.id for c in existing}
+    skipped: set[str] = set()
+    repo_counts: dict[str, int] = {}
+    by_language: dict[str, int] = {}
+    for c in existing:
+        repo_counts[c.repo] = repo_counts.get(c.repo, 0) + 1
+        by_language[c.language or "?"] = by_language.get(c.language or "?", 0) + 1
+    next_page = dict.fromkeys(languages, 1)
+    exhausted: set[str] = set()
+    limited: list[str] = []
+    total, added = len(existing), 0
+    while total < target:
+        open_langs = [lang for lang in languages if lang not in exhausted]
+        if not open_langs:
+            return GrowResult(added, total, "exhausted", by_language)
+        lang = min(open_langs, key=lambda x: (by_language.get(x, 0), languages.index(x)))
+        start = next_page[lang]
+        if start > SEARCH_PAGE_LIMIT:
+            exhausted.add(lang)
+            log(f"== {lang}: no more search results to check")
+            continue
+        # at most a fair share per language (over the languages still open), so the set stays
+        # balanced; a language that runs out leaves its share to the others
+        fair = -(-target // len(open_langs))  # ceil
+        need = min(GROW_BATCH, target - total, max(1, fair - by_language.get(lang, 0)))
+        sizes: list[int] = []
+        errors: list[int] = []
+        checked_before = len(skipped)
+        log(
+            f"== {lang}: looking for {need} more (search pages {start}-"
+            f"{start + GROW_PAGES_PER_PASS - 1}; dataset {total}/{target})"
+        )
+        try:
+            cases = build_dataset(
+                gh,
+                language=lang,
+                limit=need,
+                label=label,
+                log=log,
+                exclude_ids=ids | skipped,
+                min_stars=min_stars,
+                hard=hard,
+                max_pages=GROW_PAGES_PER_PASS,
+                start_page=start,
+                repo_counts=repo_counts,
+                on_rate_limit=limited.append,
+                skipped_ids=skipped,
+                page_sizes=sizes,
+                api_errors=errors,
+            )
+        except httpx.HTTPError as e:  # e.g. GitHub's secondary (abuse) limit, an outage
+            return GrowResult(added, total, "github_error", by_language, str(e))
+        if cases:
+            save_dataset(cases, path, append=True)
+            ids.update(c.id for c in cases)
+            by_language[lang] = by_language.get(lang, 0) + len(cases)
+            total += len(cases)
+            added += len(cases)
+        if limited:
+            return GrowResult(added, total, "rate_limit", by_language, limited[0])
+        checked = len(cases) + (len(skipped) - checked_before) + len(errors)
+        if len(errors) >= 5 and len(errors) * 2 > checked:
+            # Most lookups refused: more passes would only repeat that for every candidate.
+            codes = ", ".join(str(c) for c in sorted(set(errors)))
+            return GrowResult(
+                added,
+                total,
+                "github_error",
+                by_language,
+                f"GitHub refused {len(errors)} of {checked} issue lookups (HTTP {codes}). The "
+                "token in use can't read those repositories' issues and pull requests, or this "
+                "network blocks them. A token from `gh auth login` can read public repos.",
+            )
+        if len(cases) < need:  # these pages are used up for this language: go deeper
+            next_page[lang] = start + GROW_PAGES_PER_PASS
+            if not sizes or sizes[-1] < 50:  # a short or empty page: the results end here
+                exhausted.add(lang)
+                log(f"== {lang}: no more search results to check")
+    return GrowResult(added, total, "target", by_language)
 
 
 def save_dataset(cases: list[EvalCase], path: Path, append: bool = False) -> None:

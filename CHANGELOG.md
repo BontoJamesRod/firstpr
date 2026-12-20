@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+- **`firstpr eval grow --target 100`:** tops the hard eval set up to a target in one command,
+  balanced across Python, TypeScript, JavaScript, Go, Rust and Java, with at most 2 cases per
+  repo (counting cases already in the file). Saves each batch as it goes, so it resumes after a
+  rate limit or Ctrl+C, and prints the next `eval run` command with a cost estimate
+- `eval build` no longer crashes when the search itself hits GitHub's rate limit, stops after 10
+  refused lookups in a row (instead of trying every result) and doesn't re-check issues it
+  already rejected
 - Web page accessibility: an axe-core audit (WCAG 2.1 AA, light and dark, empty form through a
   finished brief) found the faint gray text at 3.4:1 contrast in light mode and 4.3:1 on dark
   panels; both now pass 4.5:1, and the audit reports no issues. The Issue, Language and Briefs

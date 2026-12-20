@@ -79,6 +79,16 @@ separately, and `firstpr eval build --hard` builds a dataset of only unnamed iss
 Crashed runs (the agent never started: bad config, auth, launch errors) are reported but not
 scored, so infrastructure problems don't look like agent misses.
 
+### Growing the set (`firstpr eval grow`)
+
+`grow` appends hard cases until the file holds `--target` of them. Each pass takes the
+least-represented language (capped at a fair share of the target), reads two search pages
+deeper than the last pass for that language, and saves what it found before the next pass. The
+2-cases-per-repo cap counts the cases already in the file; issues checked and rejected are
+remembered for the rest of the run, so they cost their 3 API calls once. A short search page
+ends a language; ten refused lookups in a row end the run with an explanation (a token or
+network that can't read repositories), instead of trying all 1,000 results.
+
 ## Known limitations (stated in every report)
 
 - **Small sample.** Start with 10–30 cases; widen the confidence interval accordingly
