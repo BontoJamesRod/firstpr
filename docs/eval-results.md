@@ -5,6 +5,14 @@ before the fix** (no issue thread, no web, no shell). It wins if its brief names
 fix changed. Every clone was checked to sit exactly at the pre-fix commit. Method and limits:
 [design/v3-evals.md](design/v3-evals.md).
 
+> **Correction (2026-12-22).** A review of this evaluation found problems with the hard set below.
+> 5 of its 25 issues do give the file away (for example `iris.plot.fill_betweenx`), and 5 others had
+> an unreliable answer key: two of them, `flint#3271` and `lenis#215`, had looked like the agent's
+> misses. On the 15 cases that hold up, the same run named a file the fix changed in **14 of 15**
+> (95% CI 70%–99%), or 15 of 15 counting the folder of a new file, with the first-listed file right
+> in 13. How it was found and fixed: [design/v3-evals.md](design/v3-evals.md). The tables below are
+> kept as they were published.
+
 ## Headline: the hard set (2026-11-28)
 
 25 issues (15 Python, 10 TypeScript) from repos with 50+ stars, including WordPress/gutenberg,

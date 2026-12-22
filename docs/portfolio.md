@@ -9,28 +9,22 @@ placeholders with real numbers as soon as you have them.
 > Built **FirstPR**, an autonomous AI agent (Python, Claude API tool use, MCP, Docker, FastAPI)
 > that finds beginner-friendly open-source issues, skips work others have already claimed, and
 > **verifies each issue against the real code**, reading it and running it inside a locked-down
-> Docker sandbox, before writing a contributor brief. On a **23-issue evaluation** built from
-> issues later fixed by merged PRs, its briefs named a file the real fix changed in **100% of
-> cases** (95% CI 86–100%; first-listed file right 96% of the time), at about **$0.26 per issue**.
-> Ships as a CLI, an MCP server, and a web app with live streaming and per-visitor cost caps;
-> CI on Ubuntu and Windows.
+> Docker sandbox, before writing a contributor brief. Ships as a CLI, an MCP server, and a live web
+> app with streaming progress and per-visitor cost caps; nearly 600 tests, CI on Ubuntu and Windows.
 
 **Short version (one line)**
 > FirstPR: AI agent (Claude, MCP, Docker) that finds, verifies and explains open-source issues
-> for first-time contributors; 100% file-hit rate on a 23-issue eval.
+> for first-time contributors, with an evaluation suite built on real merged fixes.
 
-**Eval line (true as of 2026-11-28; the stronger claim, use this one)**
-> Built an evaluation harness on real fixed issues (pre-fix code, no access to the fix): on 25
-> issues whose text didn't name the file, FirstPR's brief named a file the real fix changed in
-> 23 of 25 (92%), and its first-listed file was right 84% of the time, at about a minute per issue.
+**Eval line: wait for the 100-case run.** Until then, the only number that holds up is 14 of 15
+issues (95% CI 70–99%), which is too small a sample to lead with. **Don't use** the older lines
+("23 of 25", "100% on 23 issues"): some of those issues named the file, and a few answers were
+wrong. See the correction in [eval-results.md](eval-results.md).
 
-**Keep these honest:** the sets are small (say "25 issues", and quote the interval if asked).
-On the easy set, 18 of the 23 issues already named the file, which is why the hard set exists.
-Grow the sets before quoting bigger claims. Say "deployed" only once the public link exists.
-
-**Numbers to have ready** (from [eval-results.md](eval-results.md)): hard set 23/25 strict
-(24/25 with folder credit for newly created files), 84% top-1; easy set 23/23 file hits, 96%
-top-1, 92% mean recall, 61% mean precision, median 51 s per issue, $6.07 total.
+**The better interview story is the correction itself:** "I had my own evaluation audited and it
+was wrong in both directions. A few issues were too easy, and two of the three misses were bad
+answer keys, not bad answers. So I switched to GitHub's own record of what closed each issue, wrote
+a checker that re-verifies every case, and rebuilt the set."
 
 ## 30-second pitch
 "New developers want to contribute to open source but don't know where to start, and 'good
@@ -66,8 +60,9 @@ repo or cloning first, instead of crashing the run.
 **How do you know it's any good?**
 An eval set of closed issues with the merged PR that fixed them. The agent briefs each issue on
 the commit *before* the fix, with issue search and the thread hidden so it can't look up the
-answer, and I score whether the brief named the files the fix changed. 23/23 so far; precision
-(61%) is the weak spot: it names extra files. That's the next thing to improve.
+answer, and I score whether the brief named the files the fix changed. Precision on code files
+(64%) is the weak spot: it names extra files. The answer key matters as much as the agent: see the
+correction story above.
 
 **Why not just use a bigger prompt / a hosted agent?**
 See [decisions.md](decisions.md): owning the loop let me add cost caps, streaming, a
@@ -75,8 +70,8 @@ stop-on-abandon rule, and the grounding checks above; caching the prompt prefix 
 cheap.
 
 **What would you do differently / next?**
-Raise precision (briefs name extra files) and measure it on a bigger, harder eval set; deploy
-the web demo; then let the eval drive prompt changes instead of intuition. See the
+Raise precision (briefs name extra files), and score more than the files: are the setup steps and
+the explanation right? Let the eval drive prompt changes instead of intuition. See the
 [roadmap](roadmap.md).
 
 ## Show, don't tell

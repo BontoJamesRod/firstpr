@@ -37,14 +37,16 @@
 
 ## Results
 
-On **25 real issues** that a merged PR later fixed, where the issue text **didn't say which file to change**, FirstPR saw only the issue and the pre-fix code:
+On **15 real issues** that a merged PR later fixed, where the issue text **doesn't give away which file to change**, FirstPR saw only the issue and the pre-fix code:
 
 | Metric | Result |
 |---|---|
-| Named a file the real fix changed | **23 / 25** (92%; 96% counting new files' folders) |
-| First-listed file was right | **84%** |
-| Precision, code files | **65%** |
+| Named a file the real fix changed | **14 / 15** (15 / 15 counting a new file's folder) |
+| First-listed file was right | **13 / 15** |
+| Precision, code files | **64%** |
 | Median time per issue | 53 s |
+
+This set used to have 25 issues. A review found that 5 gave the file away and 5 had an unreliable answer key, so they're out; a run on a new, fully verified set of 100 is under way.
 
 The fix is hidden from the agent (no issue thread, no search, clone pinned to the pre-fix commit). [Full results and every miss](docs/eval-results.md) · [method](docs/design/v3-evals.md)
 
@@ -115,7 +117,7 @@ firstpr/
 └── static/         the web page (no framework, no innerHTML)
 ```
 
-136 offline tests run on Ubuntu and Windows in CI. Design decisions are written down in [docs/decisions.md](docs/decisions.md); the [roadmap](docs/roadmap.md) tracks what's next (a 100+ issue eval set is the big one).
+Nearly 600 offline tests run on Ubuntu and Windows in CI. Design decisions are written down in [docs/decisions.md](docs/decisions.md); the [roadmap](docs/roadmap.md) tracks what's next.
 
 **Built with** Python · Claude API (tool runner, adaptive thinking) · OpenAI-compatible tool calling · Model Context Protocol · FastAPI + Server-Sent Events · Docker · GitHub REST API
 
