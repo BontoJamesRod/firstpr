@@ -11,4 +11,6 @@ briefs/
 
 # eval run folders hold raw transcripts; publish results via docs/eval-results.md
 evals/runs/
+# issues `eval grow` already turned down (local cache)
+evals/*.rejected.json
 build/

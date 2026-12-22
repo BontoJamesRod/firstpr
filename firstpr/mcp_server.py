@@ -26,7 +26,7 @@ from .agent import (
 )
 from .github import GitHubClient
 from .memory import ISSUE_URL_RE, Memory, enabled_by_env
-from .sandbox import Sandbox
+from .sandbox import Sandbox, SandboxError
 from .workspace import Workspace
 
 SERVER_INSTRUCTIONS = (
@@ -65,6 +65,22 @@ EVAL_INSTRUCTIONS = (
 )
 
 
+class OfflineSandbox:
+    """The sandbox in eval mode: no network, ever. `run_command(network=true)` could otherwise
+    download the very fix the agent is being tested on."""
+
+    def __init__(self, sandbox: Sandbox):
+        self._sandbox = sandbox
+
+    def __getattr__(self, name: str):
+        return getattr(self._sandbox, name)
+
+    def run(self, repo: str, command: str, timeout_s: int = 120, network: bool = False):
+        if network:
+            raise SandboxError("network access is off in evaluations; work without it")
+        return self._sandbox.run(repo, command, timeout_s, False)
+
+
 def build_server(
     workspace_dir: str | None = None,
     out_dir: str = "briefs",
@@ -85,7 +101,7 @@ def build_server(
         [],
         _log,
         on_brief=writer,
-        sandbox=sandbox,
+        sandbox=OfflineSandbox(sandbox) if sandbox and eval_pin else sandbox,
         memory=None if eval_pin else memory,  # evals must stay independent of past runs
         # every eval issue has a merged fix by construction; looking it up would leak it
         check_fixed=not eval_pin,

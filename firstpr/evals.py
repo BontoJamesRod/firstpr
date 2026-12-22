@@ -15,14 +15,17 @@ import re
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 import httpx
 
+from . import __version__
 from .agent import CODE_SEARCH_TIPS
 from .github import GitHubClient
 
@@ -31,31 +34,31 @@ from .github import GitHubClient
 # ---------------------------------------------------------------------------------------
 
 MAX_GOLD_FILES = 5
-CLOSING_RE = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:[\w.-]+/[\w.-]+)?#{n}\b"
+MAX_PR_FILES = 100  # one page of a PR's files; a bigger PR's answer key would be cut short
 NON_CODE_PATTERNS = [
-    r"(^|/)tests?/",
-    r"(^|/)testing/",
-    r"(^|/)__tests__/",
-    r"(^|/)spec/",
+    r"(^|/)(tests?|testing|__tests__|spec|phpunit|cypress|e2e|testdata|__snapshots__|fixtures)/",
     r"(^|/)test_[^/]*$",
     r"(^|/)tests?\.[a-z]+$",
     r"(^|/)conftest\.py$",
-    r"_test\.[a-z]+$",
-    r"\.test\.[a-z]+$",
-    r"\.spec\.[a-z]+$",
+    r"[._-](test|spec)s?\.[a-z]+$",
+    r"\.snap$",
     r"(^|/)docs?/",
-    r"\.(md|rst|txt)$",
+    r"\.(md|mdx|rst|adoc|txt)$",
     r"(^|/)changelog",
     r"(^|/)changes/",
     r"(^|/)news/",
     r"(^|/)\.github/",
+    r"(^|/)(package-lock\.json|pnpm-lock\.yaml|go\.sum|[^/]+\.lock)$",
 ]
+# FooTest.java, UserServiceTests.cs, CartSpec.scala: the capital marks a word, not "latest.java"
+TEST_CLASS_RE = re.compile(r"[a-z0-9](Tests?|Spec|IT)\.(java|kt|kts|cs|scala|groovy|php|swift)$")
 
 
 def is_code_file(path: str) -> bool:
-    """False for tests, docs and changelog entries: the brief should point at the code to change."""
+    """False for tests, docs, changelogs and lockfiles: the brief should point at the code to
+    change."""
     p = path.lower()
-    return not any(re.search(pat, p) for pat in NON_CODE_PATTERNS)
+    return not (TEST_CLASS_RE.search(path) or any(re.search(pat, p) for pat in NON_CODE_PATTERNS))
 
 
 @dataclass
@@ -77,34 +80,138 @@ class EvalCase:
     language: str = ""
 
 
-def _closing_prs(gh: GitHubClient, repo: str, number: int) -> list[dict]:
-    """Merged PRs from the issue's timeline, best match first."""
-    events = gh.get_json(f"/repos/{repo}/issues/{number}/timeline", {"per_page": 100})
-    prs = []
-    for ev in events:
-        src = (ev.get("source") or {}).get("issue") or {}
-        pr = src.get("pull_request") or {}
-        if ev.get("event") != "cross-referenced" or not pr.get("merged_at"):
-            continue
-        # Only PRs in the same repo: a fork's PR has a different base commit.
-        if f"/repos/{repo}/".lower() not in (src.get("repository_url", "") + "/").lower():
-            continue
-        closes = bool(re.search(CLOSING_RE.format(n=number), src.get("body") or "", re.I))
-        prs.append((not closes, src["number"]))
-    return [{"number": n} for _, n in sorted(set(prs))]
+# GitHub's own record of what closed the issue. Mentions aren't enough: an unrelated or follow-up
+# PR that names the issue would give a wrong answer key, or a base commit that has the fix in it.
+FIX_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+        nodes { ... on ClosedEvent { closer { ...fix } } }
+      }
+      closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { ...fix } }
+    }
+  }
+}
+fragment fix on PullRequest {
+  number url merged baseRefOid changedFiles
+  repository { nameWithOwner }
+  files(first: 100) { nodes { path changeType } }
+}
+"""
+
+
+@dataclass
+class FixingPR:
+    number: int
+    url: str
+    base_sha: str
+    changed_files: int
+    files: list[tuple[str, str]]  # (path before the fix, "added" / "modified" / "removed" / ...)
+
+
+def _fix_from_graphql(gh: GitHubClient, repo: str, number: int) -> tuple[FixingPR | None, str]:
+    owner, _, name = repo.partition("/")
+    resp = gh._request(
+        "POST",
+        "/graphql",
+        json={
+            "query": FIX_QUERY,
+            "variables": {"owner": owner, "name": name, "number": int(number)},
+        },
+    )
+    gh._check(resp)
+    body = resp.json()
+    issue = ((body.get("data") or {}).get("repository") or {}).get("issue")
+    if not issue:
+        messages = "; ".join(e.get("message", "") for e in body.get("errors") or [])
+        if "rate limit" in messages.lower():
+            raise httpx.HTTPStatusError(messages, request=resp.request, response=resp)
+        return None, messages or "issue not found"
+    refs = list((issue.get("closedByPullRequestsReferences") or {}).get("nodes") or [])
+    refs += [n.get("closer") for n in (issue.get("timelineItems") or {}).get("nodes") or [] if n]
+    # `closer` is {} for a commit and None for "closed by hand". Another repository's PR has a
+    # base commit that doesn't exist here.
+    merged = {
+        r["number"]: r
+        for r in refs
+        if r and r.get("merged") and r["repository"]["nameWithOwner"].lower() == repo.lower()
+    }
+    if not merged:
+        return None, "no merged PR is recorded as closing it"
+    if len(merged) > 1:
+        return None, f"fixed across {len(merged)} PRs"
+    pr = next(iter(merged.values()))
+    nodes = (pr.get("files") or {}).get("nodes") or []
+    files = [(f["path"], f["changeType"].lower()) for f in nodes]
+    if any(kind == "renamed" for _, kind in files):
+        files = _rest_files(gh, repo, pr["number"])  # only REST has the name before the rename
+    return FixingPR(pr["number"], pr["url"], pr["baseRefOid"], pr["changedFiles"], files), "ok"
+
+
+def _rest_files(gh: GitHubClient, repo: str, pr_number: int) -> list[tuple[str, str]]:
+    files = gh.get_json(f"/repos/{repo}/pulls/{pr_number}/files", {"per_page": MAX_PR_FILES})
+    return [(f.get("previous_filename") or f["filename"], f.get("status", "")) for f in files]
+
+
+def _closes_issue(text: str, repo: str, number: int) -> bool:
+    """Does a PR's title or body close this issue? `owner/repo#N` and full URLs only count for
+    this repository."""
+    ref = rf"(?:(?:{re.escape(repo)})?#{number}|https?://github\.com/{re.escape(repo)}/issues/{number})"
+    return bool(
+        re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+{ref}\b", text, re.I)
+    )
+
+
+def _fix_from_rest(gh: GitHubClient, repo: str, number: int) -> tuple[FixingPR | None, str]:
+    """Without a token there's no GraphQL. The timeline only has mentions, so accept a PR that
+    says it closes the issue, or the only merged PR that mentions it; otherwise skip."""
+    closing, mentioning = set(), set()
+    for page in range(1, 4):
+        events = gh.get_json(
+            f"/repos/{repo}/issues/{number}/timeline", {"per_page": 100, "page": page}
+        )
+        for ev in events:
+            src = (ev.get("source") or {}).get("issue") or {}
+            pr = src.get("pull_request") or {}
+            if ev.get("event") != "cross-referenced" or not pr.get("merged_at"):
+                continue
+            # Only PRs in the same repo: a fork's PR has a different base commit.
+            if f"/repos/{repo}/".lower() not in (src.get("repository_url", "") + "/").lower():
+                continue
+            mentioning.add(src["number"])
+            if _closes_issue(f"{src.get('title') or ''}\n{src.get('body') or ''}", repo, number):
+                closing.add(src["number"])
+        if len(events) < 100:
+            break
+    candidates = closing or mentioning
+    if not candidates:
+        return None, "no merged PR in the same repo"
+    if len(candidates) > 1:
+        return None, f"can't tell which of {len(candidates)} merged PRs fixed it"
+    pr_number = candidates.pop()
+    pr = gh.get_json(f"/repos/{repo}/pulls/{pr_number}")
+    files = _rest_files(gh, repo, pr_number)
+    return FixingPR(
+        pr_number,
+        pr["html_url"],
+        pr["base"]["sha"],
+        pr.get("changed_files") or len(files),
+        files,
+    ), "ok"
 
 
 def build_case(gh: GitHubClient, item: dict, language: str = "") -> tuple[EvalCase | None, str]:
     """Turn one closed issue (search result) into a case, or (None, reason skipped)."""
     repo = "/".join(item["repository_url"].rstrip("/").split("/")[-2:])
     number = item["number"]
-    prs = _closing_prs(gh, repo, number)
-    if not prs:
-        return None, "no merged PR in the same repo"
-    pr_number = prs[0]["number"]
-    pr = gh.get_json(f"/repos/{repo}/pulls/{pr_number}")
-    files = gh.get_json(f"/repos/{repo}/pulls/{pr_number}/files", {"per_page": 100})
-    changed = [f["filename"] for f in files if f.get("status") != "removed"]
+    find = _fix_from_graphql if gh._graphql_ok else _fix_from_rest
+    fix, why = find(gh, repo, number)
+    if fix is None:
+        return None, why
+    if fix.changed_files > MAX_PR_FILES:
+        return None, f"fix touched {fix.changed_files} files (> {MAX_PR_FILES})"
+    changed = [path for path, kind in fix.files if kind not in ("removed", "deleted")]
     gold = [f for f in changed if is_code_file(f)]
     if not gold:
         return None, "fix changed only tests/docs"
@@ -117,14 +224,12 @@ def build_case(gh: GitHubClient, item: dict, language: str = "") -> tuple[EvalCa
         issue_url=item["html_url"],
         title=item["title"],
         body=item.get("body") or "",
-        pr_number=pr_number,
-        pr_url=pr["html_url"],
-        base_sha=pr["base"]["sha"],
+        pr_number=fix.number,
+        pr_url=fix.url,
+        base_sha=fix.base_sha,
         gold_files=gold,
         all_changed_files=changed,
-        added_files=[
-            f["filename"] for f in files if f.get("status") == "added" and f["filename"] in gold
-        ],
+        added_files=[path for path, kind in fix.files if kind == "added" and path in gold],
         language=language,
     )
     return case, "ok"
@@ -174,6 +279,8 @@ def build_dataset(
         return True
 
     refused_in_a_row = 0
+    # results are sorted by last update, so an issue can slip onto the next page mid-build
+    seen_ids = set(exclude_ids or ())
     page = start_page
     while len(cases) < limit and page < start_page + max_pages:
         try:
@@ -201,8 +308,9 @@ def build_dataset(
                 break
             case_id = f"{'/'.join(item['repository_url'].split('/')[-2:])}#{item['number']}"
             repo = case_id.split("#")[0]
-            if exclude_ids and case_id in exclude_ids:
+            if case_id in seen_ids:
                 continue
+            seen_ids.add(case_id)
             if seen_repos.get(repo, 0) >= 2:  # keep the set diverse
                 continue
             stars = gh.repo_stars(repo) if min_stars else None
@@ -241,6 +349,33 @@ GROW_PAGES_PER_PASS = 2  # 50 results a page
 SEARCH_PAGE_LIMIT = 20  # GitHub search returns at most 1,000 results (20 pages of 50)
 
 
+# Bump when a rule for accepting cases changes, so old rejections are checked again.
+REJECT_RULES = 2
+
+
+def _rejected_path(dataset: Path) -> Path:
+    return dataset.with_suffix(".rejected.json")
+
+
+def load_rejected(dataset: Path, hard: bool) -> set[str]:
+    """Issues an earlier `grow` checked and turned down, so running it again doesn't pay to
+    reject them again (without a token, that used up the whole hourly quota every time)."""
+    try:
+        data = json.loads(_rejected_path(dataset).read_text(encoding="utf-8"))
+        if data["rules"] == REJECT_RULES and data["hard"] == hard:
+            return set(data["ids"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return set()
+
+
+def save_rejected(dataset: Path, hard: bool, ids: set[str]) -> None:
+    data = {"rules": REJECT_RULES, "hard": hard, "ids": sorted(ids)}
+    path = _rejected_path(dataset)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
 @dataclass
 class GrowResult:
     added: int
@@ -270,7 +405,7 @@ def grow_dataset(
     """
     existing = load_dataset(path) if path.exists() else []
     ids = {c.id for c in existing}
-    skipped: set[str] = set()
+    skipped = load_rejected(path, hard)
     repo_counts: dict[str, int] = {}
     by_language: dict[str, int] = {}
     for c in existing:
@@ -321,6 +456,8 @@ def grow_dataset(
             )
         except httpx.HTTPError as e:  # e.g. GitHub's secondary (abuse) limit, an outage
             return GrowResult(added, total, "github_error", by_language, str(e))
+        if len(skipped) > checked_before:
+            save_rejected(path, hard, skipped)
         if cases:
             save_dataset(cases, path, append=True)
             ids.update(c.id for c in cases)
@@ -348,6 +485,65 @@ def grow_dataset(
                 exhausted.add(lang)
                 log(f"== {lang}: no more search results to check")
     return GrowResult(added, total, "target", by_language)
+
+
+@dataclass
+class CheckResult:
+    cases: list[EvalCase]  # the dataset after corrections
+    kept: int = 0
+    corrected: list[str] = field(default_factory=list)  # "id: what changed"
+    dropped: list[str] = field(default_factory=list)  # "id: why it no longer qualifies"
+    unchecked: list[str] = field(default_factory=list)  # GitHub couldn't answer; left as is
+
+
+def recheck_dataset(
+    gh: GitHubClient,
+    cases: list[EvalCase],
+    hard: bool = True,
+    log: Callable[[str], None] = print,
+) -> CheckResult:
+    """Look every case's fix up again and apply today's rules to it.
+
+    The answer key is the part nobody sees being wrong: two of the first hard set's three misses
+    turned out to have the wrong pull request as the answer. The stored issue text is kept, so
+    the agent's task doesn't change.
+    """
+    result = CheckResult([])
+    for case in cases:
+        item = {
+            "repository_url": f"https://api.github.com/repos/{case.repo}",
+            "number": case.issue_number,
+            "html_url": case.issue_url,
+            "title": case.title,
+            "body": case.body,
+        }
+        try:
+            fresh, why = build_case(gh, item, case.language)
+        except httpx.HTTPError as e:
+            result.unchecked.append(f"{case.id}: {e}")
+            result.cases.append(case)
+            log(f"? {case.id}: couldn't check ({e})")
+            continue
+        if fresh and hard and gold_named_in_issue(fresh):
+            fresh, why = None, "issue names the file (not hard)"
+        if fresh is None:
+            result.dropped.append(f"{case.id}: {why}")
+            log(f"- {case.id}: {why}")
+            continue
+        result.cases.append(fresh)
+        changes = []
+        if fresh.pr_number != case.pr_number:
+            changes.append(f"fixed by PR {fresh.pr_number}, not {case.pr_number}")
+        if fresh.base_sha != case.base_sha:
+            changes.append(f"commit before the fix is {fresh.base_sha[:10]}")
+        if set(fresh.gold_files) != set(case.gold_files):
+            changes.append(f"answer is now {', '.join(fresh.gold_files)}")
+        if changes:
+            result.corrected.append(f"{case.id}: {'; '.join(changes)}")
+            log(f"~ {result.corrected[-1]}")
+        else:
+            result.kept += 1
+    return result
 
 
 def save_dataset(cases: list[EvalCase], path: Path, append: bool = False) -> None:
@@ -470,7 +666,7 @@ def run_case(
         "--no-session-persistence",
     ] + (["--model", model] if model else [])
     start = time.monotonic()
-    meta: dict = {"case": case.id}
+    meta: dict = {"case": case.id, "base_sha": case.base_sha}
     # A short, empty working folder: Windows refuses a cwd near the 260-character limit
     # (WinError 267), and deep project folders + long case names get there. Every path
     # claude needs is passed as an absolute path, so the cwd itself doesn't matter.
@@ -499,6 +695,7 @@ def run_case(
             is_error=bool(out.get("is_error")) or proc.returncode != 0,
             num_turns=out.get("num_turns"),
             cost_usd=out.get("total_cost_usd"),
+            models=sorted(out.get("modelUsage") or {}),
             agent_summary=(out.get("result") or "")[:2000],
         )
     except subprocess.TimeoutExpired:
@@ -510,6 +707,23 @@ def run_case(
     return meta
 
 
+RUN_SETTINGS = "run.json"
+
+
+def load_run_settings(run_dir: Path) -> dict | None:
+    try:
+        return json.loads((run_dir / RUN_SETTINGS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def merge_cases(old: list[EvalCase], new: list[EvalCase]) -> list[EvalCase]:
+    """`old` with `new` added; a case in both takes the new version (a corrected answer key)."""
+    merged = {c.id: c for c in old}
+    merged.update((c.id, c) for c in new)
+    return list(merged.values())
+
+
 def run_eval(
     cases: list[EvalCase],
     run_dir: Path,
@@ -518,23 +732,51 @@ def run_eval(
     model: str | None = None,
     log: Callable[[str], None] = print,
     tips: bool = True,
+    only: set[str] | None = None,
+    jobs: int = 1,
 ) -> Path:
+    """Brief every case, `jobs` at a time. Cases already in the run folder are never removed
+    from it, and `only` picks which ones to run now, so a partial re-run can't shrink the
+    report. Model and prompt are recorded: one run folder is one setup."""
     run_dir.mkdir(parents=True, exist_ok=True)
-    save_dataset(cases, run_dir / "cases.jsonl")
-    for i, case in enumerate(cases, 1):
-        if case_is_done(run_dir, case):
-            log(f"[{i}/{len(cases)}] {case.id}: already done, skipping")
+    cases_path = run_dir / "cases.jsonl"
+    everything = merge_cases(load_dataset(cases_path) if cases_path.exists() else [], cases)
+    save_dataset(everything, cases_path)
+    if load_run_settings(run_dir) is None:
+        settings = {"model": model, "tips": tips, "sandbox": sandbox, "firstpr": __version__}
+        (run_dir / RUN_SETTINGS).write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+    todo = []
+    for case in everything:
+        if only is not None and case.id not in only:
             continue
-        log(f"[{i}/{len(cases)}] {case.id} ...")
+        if case_is_done(run_dir, case):
+            log(f"{case.id}: already done, skipping")
+        else:
+            todo.append(case)
+    limit_hit = threading.Event()
+
+    def work(numbered: tuple[int, EvalCase]) -> None:
+        i, case = numbered
+        if limit_hit.is_set():
+            return
+        log(f"[{i}/{len(todo)}] {case.id} ...")
         meta = run_case(case, run_dir, sandbox=sandbox, runner=runner, model=model, tips=tips)
         status = "error" if meta.get("is_error") else "ok"
-        log(f"    {status} in {meta['duration_s']}s")
-        if meta.get("is_error") and USAGE_LIMIT_RE.search(meta.get("agent_summary") or ""):
+        log(f"    {case.id}: {status} in {meta['duration_s']}s")
+        if _hit_usage_limit(meta) and not limit_hit.is_set():
             # Every later case would fail the same way within seconds; stop and let the user
             # resume once the limit resets (resume re-runs this case, see case_is_done).
+            limit_hit.set()
             log(f"    stopping: {meta['agent_summary'].strip()[:160]}")
             log(f"    resume later with: firstpr eval run --resume {run_dir}")
-            break
+
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        try:
+            list(pool.map(work, enumerate(todo, 1)))  # list() re-raises anything unexpected
+        except BaseException:  # Ctrl+C included: let running cases finish, start no more
+            limit_hit.set()
+            raise
     return run_dir
 
 
@@ -543,19 +785,41 @@ USAGE_LIMIT_RE = re.compile(
 )
 
 
+def _hit_usage_limit(meta: dict) -> bool:
+    return bool(meta.get("is_error")) and bool(
+        USAGE_LIMIT_RE.search(meta.get("agent_summary") or "")
+    )
+
+
+def never_got_to_work(meta: dict) -> bool:
+    """True when a failed run says nothing about the agent: claude didn't start, or stopped at
+    the first turn (login, bad config, usage limit). A timeout or a failure after real work is
+    the agent's own miss, and must count as one: leaving those out would inflate the scores."""
+    if not meta.get("is_error") or meta.get("timed_out"):
+        return False
+    return (
+        bool(meta.get("launch_error"))
+        or _hit_usage_limit(meta)
+        or (meta.get("num_turns") or 0) <= 1
+    )
+
+
+def _has_brief(cdir: Path) -> bool:
+    return any((cdir / "briefs").glob("*/briefs.json"))
+
+
 def case_is_done(run_dir: Path, case: EvalCase) -> bool:
-    """A case is done once the agent actually worked on it. Runs that crashed before that
-    (usage limit, auth, launch errors: error and no brief) are re-run on --resume."""
+    """A case is done once the agent actually worked on it, brief or not: re-running only the
+    failures would give them a second try. Runs that never got to work are re-run on --resume,
+    and so is a case whose pinned commit has been corrected since."""
     cdir = run_dir / case_dir_name(case)
-    meta_path = cdir / "meta.json"
-    if not meta_path.exists():
-        return False
     try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except ValueError:
+        meta = json.loads((cdir / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return False
-    has_brief = any((cdir / "briefs").glob("*/briefs.json"))
-    return has_brief or not meta.get("is_error")
+    if meta.get("base_sha", case.base_sha) != case.base_sha:
+        return False
+    return _has_brief(cdir) or not never_got_to_work(meta)
 
 
 # ---------------------------------------------------------------------------------------
@@ -564,37 +828,74 @@ def case_is_done(run_dir: Path, case: EvalCase) -> bool:
 
 
 def normalize_path(p: str) -> str:
-    """`./src/a.py:12` or `src\\a.py (lines 3-9)` -> `src/a.py` (case-insensitive compare)."""
-    p = p.strip().strip("`'\"").replace("\\", "/")
-    p = re.split(r"[\s(]", p, maxsplit=1)[0]
-    p = re.sub(r"(:\d+(-\d+)?)+$", "", p)
+    """`./src/a.py:12` or `src\\a.py (lines 3-9)` -> `src/a.py` (case-insensitive compare).
+
+    Folders may contain parentheses and spaces: `app/(shop)/page.tsx` must stay whole, or every
+    file under `app/(...)` would count as the same file.
+    """
+    p = p.strip().replace("`", "").strip("'\"").replace("\\", "/")
+    p = re.sub(r"\s+\(.*$", "", p)  # "a.py (new)"
+    p = re.sub(r"(\.\w+)\([^/]*$", r"\1", p)  # "a.py(new)"
+    first = re.split(r"\s", p, maxsplit=1)[0]
+    if re.search(r"\.\w+(:[\d-]+)*:?$", first):  # "a.py - the parser", not "My App/a.py"
+        p = first
+    p = re.sub(r"(:\d+(-\d+)?)+$", "", p.rstrip(":"))
     p = re.sub(r"^\./", "", p).strip("/")
     return p.lower()
 
 
-def gold_named_in_issue(case: EvalCase) -> bool:
-    """True if the issue text already names a file the fix changed (by path or file name).
+GENERIC_STEMS = {
+    "__init__", "index", "main", "utils", "util", "app", "lib", "mod", "types", "page", "layout",
+    "route", "setup", "config", "constants", "helpers", "common", "base", "core", "settings",
+}  # fmt: skip
 
-    Many good-first-issues say exactly which file to edit. On those, a hit shows the agent read
-    the issue; on the rest, it shows the agent found the code itself. Both are reported.
+
+def _expand_braces(text: str) -> str:
+    """`locales/{ar,hi}.json` also reads as `locales/ar.json locales/hi.json`."""
+
+    def expand(m: re.Match) -> str:
+        return " ".join(m[1] + part.strip() + m[3] for part in m[2].split(","))
+
+    return (
+        text
+        + "\n"
+        + "\n".join(expand(m) for m in re.finditer(r"([\w./-]*)\{([\w.,\s/-]+)\}([\w./-]*)", text))
+    )
+
+
+def gold_named_in_issue(case: EvalCase) -> bool:
+    """True if the issue text gives away a file the fix changed.
+
+    That is its path or file name, the end of its path (`remote/__init__.py`), its module path
+    (`iris.plot`, `serializer/markdown`), or a distinctive name shared with the file
+    (`UserMenu`, `batch_convert`). On those issues a hit shows the agent read the issue; on the
+    rest, it shows the agent found the code itself. When in doubt this says "named", because
+    calling an easy issue hard would inflate the number that matters.
     """
-    text = f"{case.title}\n{case.body}".lower().replace("\\", "/")
+    original = _expand_braces(f"{case.title}\n{case.body}".replace("\\", "/"))
+    text = original.lower()
+
+    def mentioned(name: str, where: str = text) -> bool:
+        return bool(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", where))
+
     for f in case.gold_files:
-        path = f.lower()
-        name = path.rsplit("/", 1)[-1]
-        stem = name.rsplit(".", 1)[0]
-        generic = stem in {
-            "__init__",
-            "index",
-            "main",
-            "utils",
-            "util",
-            "app",
-            "lib",
-            "mod",
-            "types",
-        }
-        if path in text or (not generic and re.search(rf"(?<![\w.-]){re.escape(name)}\b", text)):
+        parts = f.split("/")
+        name = parts[-1]
+        stem = name.split(".", 1)[0] if not name.startswith(".") else name
+        tail = "/".join(parts[-2:]).lower()
+        if f.lower() in text or (len(parts) > 1 and tail in text):
+            return True
+        if stem.lower() in GENERIC_STEMS:  # "fix it in __init__.py" points at no one file
+            continue
+        if mentioned(name.lower()):
+            return True
+        if len(parts) > 1:
+            module = f"{parts[-2]}/{stem}".lower()
+            if mentioned(module) or mentioned(module.replace("/", ".")):
+                return True
+        if re.search(r"[a-z0-9][A-Z]", stem) and mentioned(stem, original):  # UserMenu
+            return True
+        if re.search(r"\w[_-]\w", stem) and mentioned(stem.lower()):  # batch_convert, search-bar
             return True
     return False
 
@@ -620,11 +921,10 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
     matched = gold & pred_set
     code_pred = {p for p in pred_set if is_code_file(p)}
     # Folder credit, only for files the fix created: the brief named a file in that folder.
-    new_dirs = {
-        p.rsplit("/", 1)[0] if "/" in p else "" for p in map(normalize_path, case.added_files)
-    }
+    # Not at the top of the repo, where README.md or package.json would earn it.
+    new_dirs = {p.rsplit("/", 1)[0] for p in map(normalize_path, case.added_files) if "/" in p}
     folder_hit = not matched and any(
-        (p.rsplit("/", 1)[0] if "/" in p else "") in new_dirs for p in predicted
+        "/" in p and p.rsplit("/", 1)[0] in new_dirs for p in predicted
     )
     return {
         "case": case.id,
@@ -656,13 +956,25 @@ def _wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
+def _models_used(cdir: Path) -> list[str]:
+    """Which models answered, from Claude Code's own report (older runs didn't store it)."""
+    try:
+        return list(json.loads((cdir / "claude.json").read_text(encoding="utf-8"))["modelUsage"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 def score_run(run_dir: Path) -> dict:
-    cases = load_dataset(run_dir / "cases.jsonl")
+    cases = merge_cases([], load_dataset(run_dir / "cases.jsonl"))  # one row per issue
+    settings = load_run_settings(run_dir) or {}
+    models: set[str] = set()
     rows = []
+    not_run = 0
     for case in cases:
         cdir = run_dir / case_dir_name(case)
         if not (cdir / "meta.json").exists():
-            continue  # not run yet
+            not_run += 1
+            continue
         meta = json.loads((cdir / "meta.json").read_text(encoding="utf-8"))
         briefs_files = sorted((cdir / "briefs").glob("*/briefs.json"))
         brief = None
@@ -675,13 +987,12 @@ def score_run(run_dir: Path) -> dict:
             cost_usd=meta.get("cost_usd"),
             num_turns=meta.get("num_turns"),
             error=meta.get("is_error", False),
+            # says nothing about the agent: reported, but kept out of the rates
+            infra_error=never_got_to_work(meta) and not row["completed"],
         )
+        models.update(meta.get("models") or _models_used(cdir))
         rows.append(row)
 
-    # A run that crashed before the agent could work (bad config, auth, timeout with no brief)
-    # says nothing about the agent: report it, but keep it out of the rates.
-    for r in rows:
-        r["infra_error"] = bool(r["error"]) and not r["completed"]
     errored = [r for r in rows if r["infra_error"]]
     scored = [r for r in rows if not r["infra_error"]]
     n = len(scored)
@@ -694,6 +1005,10 @@ def score_run(run_dir: Path) -> dict:
     summary = {
         "cases": n,
         "errored": len(errored),
+        "not_run": not_run,
+        "timed_out_or_failed": sum(r["error"] and not r["completed"] for r in scored),
+        "models": sorted(models),
+        "tips": settings.get("tips"),
         "completed": sum(r["completed"] for r in scored),
         "file_hit": hits,
         "file_hit_rate": hits / n if n else 0.0,
@@ -731,8 +1046,8 @@ def render_markdown(result: dict) -> str:
         subset = "Every issue here already named a file to change in its text."
     elif named == 0:
         subset = (
-            "None of these issues name the file to change, "
-            "so every hit came from searching the code."
+            "None of these issues give away the file to change (no path, file name, module path "
+            "or class named after it), so every hit came from searching the code."
         )
     else:
         subset = (
@@ -752,9 +1067,12 @@ def render_markdown(result: dict) -> str:
         "| Metric | Value |",
         "|---|---|",
         f"| Cases scored | {s['cases']} |",
-        f"| Hits on an existing file the fix changed (strict) | {s['strict_hit']}/{s['cases']} |",
+        f"| Hits naming a file the fix changed or created (strict) | "
+        f"{s['strict_hit']}/{s['cases']} |",
         f"| Hits by naming the folder of a file the fix created | {s['new_file_folder_hits']} |",
-        f"| Runs that crashed before the agent worked (not scored) | {s['errored']} |",
+        f"| Runs that never started: login, launch or usage limit (not scored) | {s['errored']} |",
+        f"| Timed out or failed without a brief (scored as misses) | {s['timed_out_or_failed']} |",
+        *([f"| Not run yet | {s['not_run']} |"] if s["not_run"] else []),
         f"| Briefs submitted | {s['completed']}/{s['cases']} |",
         f"| First-listed file was right (top-1) | {pct(s['top1_rate'])} |",
         f"| Mean recall (share of fix files named) | {pct(s['mean_recall'])} |",
@@ -763,6 +1081,7 @@ def render_markdown(result: dict) -> str:
         f"{pct(s['mean_code_precision'])} |",
         f"| Median time per issue | {dur} |",
         f"| Total cost reported by Claude Code | {cost} |",
+        *([f"| Model | {', '.join(s['models'])} |"] if s["models"] else []),
         "",
         "| Issue | Hit | File named in issue? | Named files | Files the fix changed |",
         "|---|---|---|---|---|",

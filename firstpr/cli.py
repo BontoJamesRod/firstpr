@@ -161,6 +161,13 @@ def cmd_eval_build(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     path = Path(args.out)
+    if path.exists() and not (args.append or args.force):
+        print(
+            f"{path} already exists. Use --append to add to it, --force to replace it, or --out "
+            "for another file.",
+            file=sys.stderr,
+        )
+        return 2
     existing = {c.id for c in load_dataset(path)} if args.append and path.exists() else set()
     cases = build_dataset(
         gh,
@@ -172,9 +179,12 @@ def cmd_eval_build(args: argparse.Namespace) -> int:
         hard=args.hard,
         max_pages=args.max_pages,
     )
+    if not cases:
+        print(f"No new cases found; {path} is unchanged")
+        return 1
     save_dataset(cases, path, append=args.append)
     print(f"{len(cases)} new case(s) written to {path} ({len(existing) + len(cases)} total)")
-    return 0 if cases else 1
+    return 0
 
 
 COST_PER_CASE_USD = 0.26  # Claude Code's reported cost per case in the published runs
@@ -186,9 +196,9 @@ def cmd_eval_grow(args: argparse.Namespace) -> int:
     gh = GitHubClient()
     if not gh.authenticated:
         print(
-            "note: no GitHub token found. Checking one candidate takes about 3 requests and only "
-            "1 in 5 or so qualifies, so 60 requests/hour adds roughly 3-4 cases an hour. Run "
-            "`gh auth login` (or set GITHUB_TOKEN) first: with a token it's 5,000/hour.",
+            "note: no GitHub token found. Without one, 60 requests/hour adds only a few cases an "
+            "hour, and the fixing pull request has to be guessed from mentions. Run `gh auth "
+            "login` (or set GITHUB_TOKEN) first: 5,000/hour, and GitHub says which PR it was.",
             file=sys.stderr,
         )
     path = Path(args.dataset)
@@ -224,25 +234,90 @@ def cmd_eval_grow(args: argparse.Namespace) -> int:
             f"folder in evals/runs>   (about ${result.added * COST_PER_CASE_USD:.0f})\n"
             f"  all {result.total} cases:     firstpr eval run --dataset {path}   "
             f"(about ${result.total * COST_PER_CASE_USD:.0f})\n"
-            "It stops cleanly at your usage limit; --resume <run folder> continues later."
+            "--jobs 4 runs four at once. It stops cleanly at your usage limit; --resume <run "
+            "folder> continues later."
         )
     return 0 if result.stopped == "target" or result.added else 1
 
 
-def cmd_eval_run(args: argparse.Namespace) -> int:
-    from .evals import load_dataset, run_eval, score_run
+def cmd_eval_check(args: argparse.Namespace) -> int:
+    from .evals import load_dataset, recheck_dataset, save_dataset
 
-    cases = load_dataset(Path(args.dataset))
-    if args.case:
-        cases = [c for c in cases if c.id in args.case]
-    cases = cases[: args.limit] if args.limit else cases
-    run_dir = (
-        Path(args.resume)
-        if args.resume
-        else (Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S"))
+    path = Path(args.dataset)
+    gh = GitHubClient()
+    if not gh.authenticated:
+        print(
+            "eval check needs a GitHub token to see which pull request closed an issue: run "
+            "`gh auth login`, or set GITHUB_TOKEN.",
+            file=sys.stderr,
+        )
+        return 2
+    result = recheck_dataset(gh, load_dataset(path), hard=not args.easy)
+    print(
+        f"\n{result.kept} unchanged, {len(result.corrected)} corrected, {len(result.dropped)} no "
+        f"longer qualify, {len(result.unchecked)} couldn't be checked"
     )
-    print(f"Running {len(cases)} case(s) through Claude Code -> {run_dir}")
-    run_eval(cases, run_dir, sandbox=args.sandbox, model=args.model, tips=not args.no_tips)
+    if not (result.corrected or result.dropped):
+        return 0
+    if args.fix:
+        save_dataset(result.cases, path)
+        print(f"{path} rewritten: {len(result.cases)} case(s)")
+        return 0
+    print(f"Nothing written. Add --fix to apply this to {path}.")
+    return 1
+
+
+def cmd_eval_run(args: argparse.Namespace) -> int:
+    from .evals import (
+        case_is_done,
+        load_dataset,
+        load_run_settings,
+        merge_cases,
+        run_eval,
+        score_run,
+    )
+
+    model, tips, sandbox = args.model, not args.no_tips, args.sandbox
+    if args.resume:
+        run_dir = Path(args.resume)
+        if not (run_dir / "cases.jsonl").exists():
+            print(f"{run_dir} isn't an eval run folder (no cases.jsonl)", file=sys.stderr)
+            return 2
+        # The run's own cases and setup, so one folder never mixes datasets, models or prompts.
+        cases = load_dataset(Path(args.dataset)) if args.dataset else []
+        saved = load_run_settings(run_dir)
+        if saved:
+            asked = {"model": model, "tips": tips, "sandbox": sandbox}
+            defaults = {"model": None, "tips": True, "sandbox": False}
+            clash = [k for k in asked if asked[k] != defaults[k] and asked[k] != saved.get(k)]
+            if clash:
+                was = ", ".join(f"{k}={saved.get(k)}" for k in clash)
+                print(
+                    f"{run_dir} was started with {was}. Resume without those options, or start "
+                    "a new run.",
+                    file=sys.stderr,
+                )
+                return 2
+            model, tips, sandbox = saved.get("model"), saved.get("tips"), saved.get("sandbox")
+        everything = merge_cases(load_dataset(run_dir / "cases.jsonl"), cases)
+    else:
+        run_dir = Path(args.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
+        cases = load_dataset(Path(args.dataset or "evals/dataset.jsonl"))
+        everything = merge_cases([], cases)
+    ids = {c.id for c in everything}
+    unknown = [c for c in args.case or [] if c not in ids]
+    if unknown:
+        print(f"no such case: {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    todo = [
+        c.id
+        for c in everything
+        if (not args.case or c.id in args.case) and not case_is_done(run_dir, c)
+    ]
+    only = set(todo[: args.limit] if args.limit else todo)
+    at_once = f", {args.jobs} at a time" if args.jobs > 1 else ""
+    print(f"Running {len(only)} case(s) through Claude Code{at_once} -> {run_dir}")
+    run_eval(cases, run_dir, sandbox=sandbox, model=model, tips=tips, only=only, jobs=args.jobs)
     result = score_run(run_dir)
     print("\n" + (run_dir / "results.md").read_text(encoding="utf-8").split("\n\n| Issue")[0])
     print(f"\nFull table: {run_dir / 'results.md'}")
@@ -447,6 +522,7 @@ def main(argv: list[str] | None = None) -> int:
     eb.add_argument("--max-pages", type=int, default=5, help="search result pages (50 each)")
     eb.add_argument("--out", default="evals/dataset.jsonl")
     eb.add_argument("--append", action="store_true", help="add to an existing dataset")
+    eb.add_argument("--force", action="store_true", help="replace an existing dataset")
     eb.set_defaults(func=cmd_eval_build)
     eg = evs.add_parser(
         "grow", help="add hard cases until the dataset reaches --target, balanced by language"
@@ -465,9 +541,21 @@ def main(argv: list[str] | None = None) -> int:
         "--easy", action="store_true", help="also keep issues that name the file to change"
     )
     eg.set_defaults(func=cmd_eval_grow)
+    ec = evs.add_parser(
+        "check", help="look up again which pull request fixed each issue; report wrong answers"
+    )
+    ec.add_argument("--dataset", default="evals/dataset-hard.jsonl")
+    ec.add_argument("--fix", action="store_true", help="rewrite the dataset with the corrections")
+    ec.add_argument("--easy", action="store_true", help="keep issues that name the file to change")
+    ec.set_defaults(func=cmd_eval_check)
     er = evs.add_parser("run", help="run the agent on the dataset via Claude Code (`claude -p`)")
-    er.add_argument("--dataset", default="evals/dataset.jsonl")
-    er.add_argument("--limit", type=int, default=0, help="only the first N cases")
+    er.add_argument(
+        "--dataset",
+        default=None,
+        help="default evals/dataset.jsonl; with --resume, adds this dataset's cases to the run",
+    )
+    er.add_argument("--limit", type=int, default=0, help="only the first N cases still to run")
+    er.add_argument("--jobs", type=int, default=1, help="how many cases to run at once (default 1)")
     er.add_argument("--case", action="append", help="only this case id (repeatable)")
     er.add_argument("--out", default="evals/runs")
     er.add_argument("--resume", default=None, help="continue an earlier run folder")
