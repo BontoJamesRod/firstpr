@@ -13,7 +13,6 @@ import logging
 import math
 import os
 import secrets
-import shutil
 import sys
 import tempfile
 import threading
@@ -30,6 +29,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .agent import PRICE_PER_MTOK, Brief, Usage, canonical_issue_url, run_agent
 from .github import GitHubClient
+from .workspace import WorkspaceError, remove_tree
 
 log = logging.getLogger("firstpr.web")
 STATIC = Path(__file__).parent / "static"
@@ -325,7 +325,7 @@ class RunManager:
             usage = self._failed(run, req, e)
         finally:
             if run.workspace:
-                shutil.rmtree(run.workspace, ignore_errors=True)
+                _delete_clones(run.workspace)
             with self._lock:
                 self._spent += usage.cost_usd
                 self._active -= 1
@@ -367,7 +367,7 @@ class RunManager:
             if run.thread:
                 run.thread.join(max(0, deadline - time.monotonic()))
             if run.workspace:
-                shutil.rmtree(run.workspace, ignore_errors=True)
+                _delete_clones(run.workspace)
 
     def status(self) -> dict:
         with self._lock:
@@ -380,6 +380,13 @@ class RunManager:
                 "max_cost_per_run_usd": self.settings.max_cost_usd,
                 "provider": self.settings.provider,
             }
+
+
+def _delete_clones(folder: str) -> None:
+    try:
+        remove_tree(Path(folder))  # copes with git's read-only files on Windows
+    except WorkspaceError as e:
+        log.warning("%s", e)
 
 
 def brief_json(b: Brief) -> dict:

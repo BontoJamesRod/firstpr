@@ -413,6 +413,9 @@ def cmd_memory(args: argparse.Namespace) -> int:
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
+    except OSError as e:  # locked by another run, or unreadable: say it wasn't saved
+        print(f"couldn't update {mem.path}: {e}", file=sys.stderr)
+        return 1
     print(f"{issue_id}: {args.status}")
     return 0
 

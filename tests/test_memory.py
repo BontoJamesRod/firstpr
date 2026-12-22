@@ -240,3 +240,17 @@ def test_search_shows_repo_memory_for_new_issues_in_known_repos(mem):
     assert "repo memory: you took 1 issue(s) here before" in out
     assert "you rejected 1 issue(s) here before" in out
     assert "handled before" not in out
+
+
+def test_cli_says_when_a_mark_was_not_saved(monkeypatch, tmp_path, capsys):
+    from firstpr.cli import main
+
+    monkeypatch.setattr("firstpr.memory.default_path", lambda: tmp_path / "m.json")
+
+    def locked(self, *args):
+        raise OSError("another FirstPR run is writing")
+
+    monkeypatch.setattr("firstpr.memory.Memory.record", locked)
+    assert main(["memory", "mark", "a/b#3", "taken"]) == 1
+    captured = capsys.readouterr()
+    assert "couldn't update" in captured.err and "a/b#3: taken" not in captured.out

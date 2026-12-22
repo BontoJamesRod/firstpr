@@ -67,8 +67,9 @@ ALL_PROVIDERS = ("anthropic", *PROVIDERS)
 
 class ProviderError(RuntimeError):
     """`kind` is "auth", "rate_limit", "config", "network" or "api"; `detail` is the provider's
-    own message (safe to show: providers don't echo keys back), so the web app can say what
-    really failed. `code` is the provider's error code, e.g. Groq's "tool_use_failed"."""
+    own message, for the owner of the key (it can name their account, so the web app logs it and
+    shows visitors something plainer). `code` is the provider's error code, e.g. Groq's
+    "tool_use_failed"."""
 
     def __init__(self, message: str, kind: str = "config", detail: str = "", code: str = ""):
         super().__init__(message)

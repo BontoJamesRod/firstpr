@@ -287,14 +287,15 @@ def test_errors_carry_the_providers_own_message():
     assert info.value.detail == "Model not available on the free tier"
 
 
-def test_web_shows_the_real_provider_error():
+def test_web_explains_provider_errors_without_their_text():
     pytest.importorskip("fastapi")
     from firstpr.web import _public_error
 
     assert "key is missing" in _public_error(ProviderError("x", "auth", "bad key"))
     assert "rate-limiting" in _public_error(ProviderError("x", "rate_limit", "quota"))
-    msg = _public_error(ProviderError("x", "api", "Model not available on the free tier"))
-    assert msg == "The AI service returned an error: Model not available on the free tier"
+    # the provider's own text can name the server's account, so it stays in the server log
+    msg = _public_error(ProviderError("x", "api", "org_01secret: model not available"))
+    assert msg == "The AI service returned an error. Please try again in a minute."
 
 
 def test_rejected_schemas_are_simplified_and_retried_once():

@@ -39,6 +39,8 @@ def check_git(which: Callable = shutil.which) -> Check:
         return Check(FAIL, "git", "not found; install it from https://git-scm.com/downloads")
     try:
         out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10)
+        if out.returncode != 0:  # e.g. macOS without the command line tools
+            return Check(FAIL, "git", f"found at {path} but won't run: {out.stderr.strip()[:200]}")
         return Check(OK, "git", out.stdout.strip() or path)
     except (OSError, subprocess.TimeoutExpired) as e:
         return Check(FAIL, "git", f"found at {path} but won't run: {e}")
@@ -131,6 +133,15 @@ def check_github(gh=None) -> list[Check]:
         return [token, Check(FAIL, "GitHub API", str(e))]
     except httpx.HTTPError as e:
         return [token, Check(FAIL, "GitHub API", f"can't reach api.github.com: {e}")]
+    except ValueError:  # a login page or proxy answered instead
+        return [
+            token,
+            Check(
+                FAIL,
+                "GitHub API",
+                "something else answers for api.github.com (a Wi-Fi login page or a proxy?)",
+            ),
+        ]
     res = data.get("resources", {}) if isinstance(data, dict) else {}
     core, search = res.get("core", {}), res.get("search", {})
     detail = (

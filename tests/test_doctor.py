@@ -122,3 +122,20 @@ def test_cli_doctor_offline(monkeypatch, capsys):
     code = main(["doctor", "--offline"])
     out = capsys.readouterr().out
     assert code == 0 and "Python" in out and "GitHub API" not in out
+
+
+def test_a_git_that_does_not_run_is_a_failure(monkeypatch):
+    # macOS ships a `git` that only says "install the command line tools"
+    import subprocess
+
+    def shim(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 1, "", "xcrun: error: invalid developer path")
+
+    monkeypatch.setattr("firstpr.doctor.subprocess.run", shim)
+    c = check_git(which=lambda name: "/usr/bin/git")
+    assert c.status == FAIL and "xcrun" in c.detail
+
+
+def test_a_login_page_instead_of_github_is_explained():
+    api = check_github(_gh(lambda req: httpx.Response(200, text="<html>Log in</html>")))[1]
+    assert api.status == FAIL and "login page" in api.detail
