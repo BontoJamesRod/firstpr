@@ -456,3 +456,354 @@ def test_non_json_success_is_a_clear_provider_error():
     with pytest.raises(ProviderError, match="isn't JSON") as info:
         run_loop(client_for(fake), "m", "s", "t", [add], Usage())
     assert info.value.kind == "api"
+
+
+# ---- malformed tool calls ----------------------------------------------------------------
+
+
+def bad_call(message: str, code: str | None = None) -> httpx.Response:
+    return httpx.Response(400, json={"error": {"message": message, "code": code}})
+
+
+@pytest.mark.parametrize(
+    "message, code",
+    [
+        ("Failed to call a function. Please adjust your prompt.", "tool_use_failed"),
+        ("Tool call validation failed: `/limit`: expected integer, but got string", None),
+        ("The model produced something odd", "tool_use_failed"),  # the code alone is enough
+    ],
+)
+def test_a_malformed_tool_call_goes_back_to_the_model(message, code):
+    fake = FakeProvider(
+        [
+            reply(None, [tool_call("add", {"a": 1, "b": 2})]),
+            bad_call(message, code),
+            reply("done"),
+        ]
+    )
+    text, stopped = run_loop(client_for(fake, "groq"), "m", "s", "t", [add], Usage())
+    assert (text, stopped) == ("done", "")
+    messages = fake.bodies[2]["messages"]
+    assert messages[-1]["role"] == "user" and message in messages[-1]["content"]
+    assert messages[-2]["content"] == "3"  # the work so far is kept
+
+
+def test_malformed_tool_calls_are_forgiven_three_times_per_run():
+    ok = reply(None, [tool_call("add", {"a": 1, "b": 2})])
+    bad = bad_call("Failed to call a function.", "tool_use_failed")
+    fake = FakeProvider([bad, ok, bad, ok, bad, ok, bad, reply("never reached")])
+    with pytest.raises(ProviderError, match="Failed to call a function") as info:
+        run_loop(client_for(fake, "groq"), "m", "s", "t", [add], Usage())
+    assert (info.value.kind, info.value.code) == ("api", "tool_use_failed")
+    assert len(fake.bodies) == 7
+
+
+# ---- staying inside a small context limit ------------------------------------------------
+
+
+def assert_tool_calls_are_answered(messages: list[dict]) -> None:
+    """Every tool call is followed by its result, and every result has its call."""
+    waiting: list[str] = []
+    for m in messages:
+        if m["role"] == "tool":
+            assert m["tool_call_id"] == waiting.pop(0)
+        else:
+            assert waiting == []
+            waiting = [c["id"] for c in m.get("tool_calls", [])]
+    assert waiting == []
+
+
+BRIEF = {
+    "repo": "acme/demo",
+    "issue_url": "https://github.com/acme/demo/issues/7",
+    "title": "Fix the thing",
+    "difficulty": 2,
+    "fit_reason": "small",
+    "summary": "s",
+    "relevant_files": ["big.py"],
+    "setup_steps": [],
+    "suggested_approach": [],
+    "open_questions": [],
+}
+
+
+@pytest.mark.parametrize("chars_per_token", [4.0, 3.0])
+def test_a_long_groq_run_keeps_seeing_its_newest_results(tmp_path, chars_per_token):
+    """The real tools and prompt against a server that enforces 8,000 tokens per request. Before,
+    the model's own messages piled up until no room was left for results, then the run died."""
+    clone = tmp_path / "acme__demo"
+    (clone / ".git").mkdir(parents=True)
+    (clone / "big.py").write_text("value = compute(1, 2)  # a comment\n" * 2000)
+    turns = 30
+    bodies: list[dict] = []
+
+    def groq(request):
+        body = json.loads(request.content)
+        chars = len(json.dumps(body["messages"])) + len(json.dumps(body["tools"]))
+        tokens = int(chars / chars_per_token) + body["max_tokens"]
+        if tokens > 8000:
+            error = {"message": f"Request too large: Limit 8000, Requested {tokens}"}
+            return httpx.Response(413, json={"error": error})
+        bodies.append(body)
+        n = len(bodies)
+        if n == turns:
+            return httpx.Response(200, json=reply("done"))
+        if n == 2:
+            call = tool_call("submit_brief", BRIEF, f"c{n}")
+        else:
+            args = {"repo": "acme/demo", "path": "big.py", "start_line": n, "end_line": n + 150}
+            call = tool_call("read_file", args, f"c{n}")
+        answer = reply(None, [call])
+        answer["choices"][0]["message"]["reasoning"] = "Now look at how the option is parsed. " * 5
+        return httpx.Response(200, json=answer)
+
+    briefs, summary, _ = run_agent(
+        "beginner who knows Python",
+        workspace_dir=str(tmp_path),
+        log=lambda _: None,
+        use_sandbox=False,
+        use_memory=False,
+        provider="groq",
+        model="openai/gpt-oss-120b",
+        chat_client=client_for(groq, "groq"),
+        github=_NoLinks(),
+        on_brief=lambda b: "/a/long/path/" * 12,  # a receipt longer than the trim note
+    )
+    assert summary == "done" and len(briefs) == 1 and len(bodies) == turns
+    for body in bodies:
+        assert_tool_calls_are_answered(body["messages"])
+        system, task = body["messages"][:2]
+        assert system == bodies[0]["messages"][0]
+        assert task["content"].startswith(bodies[0]["messages"][1]["content"])
+    for body in bodies[3:]:
+        assert len(body["messages"][-1]["content"]) > 4000
+        # the brief stays known: by its receipt, then by the note that replaces it
+        assert "Brief saved" in str(body["messages"]) or "acme/demo#7" in str(body["messages"][1])
+    assert "Briefs already submitted (don't redo them): acme/demo#7." in str(bodies[-1])
+
+
+def conversation(rounds: list[list[tuple[str, dict, str]]]) -> list[dict]:
+    """Messages for rounds of (tool, arguments, result), after a big system prompt."""
+    messages = [{"role": "system", "content": "s" * 13_000}, {"role": "user", "content": "task"}]
+    for i, calls in enumerate(rounds):
+        ids = [f"c{i}-{j}" for j in range(len(calls))]
+        made = [tool_call(name, args, id_) for (name, args, _), id_ in zip(calls, ids, strict=True)]
+        messages.append({"role": "assistant", "content": "", "tool_calls": made})
+        for (_, _, result), id_ in zip(calls, ids, strict=True):
+            messages.append({"role": "tool", "tool_call_id": id_, "content": result})
+    return messages
+
+
+def fit(messages: list[dict]) -> None:
+    from firstpr.providers import ContextBudget
+
+    budget = ContextBudget(8000)
+    budget.fit(messages, [])
+    assert len(json.dumps(messages)) + 2 <= budget.prompt_chars
+    assert_tool_calls_are_answered(messages)
+
+
+def test_parallel_results_share_the_room_and_short_ones_stay_whole():
+    long, short = "x" * 5762, "y" * 200
+    messages = conversation([[("read", {}, r) for r in (long, short, long, short)]])
+    fit(messages)
+    sizes = [len(m["content"]) for m in messages if m["role"] == "tool"]
+    assert sizes[1] == sizes[3] == 200
+    assert sizes[0] == sizes[2] > 1000
+
+
+def test_trimming_never_makes_an_old_result_longer():
+    old = [[("search", {"p": i}, "no matches")] for i in range(5)]
+    messages = conversation([*old, [("read", {}, "x" * 3000)], [("read", {}, "z" * 1500)]])
+    fit(messages)
+    results = [m["content"] for m in messages if m["role"] == "tool"]
+    assert results[:5] == ["no matches"] * 5 and results[-1] == "z" * 1500
+    assert results[5].startswith("[older tool result removed")
+
+
+def test_dropped_rounds_only_report_briefs_that_were_accepted():
+    rejected = {**BRIEF, "issue_url": "https://github.com/acme/demo/issues/8"}
+    messages = conversation(
+        [
+            [("submit_brief", rejected, "Error: these relevant_files don't exist " + "x" * 200)],
+            [("submit_brief", BRIEF, "Brief #1 saved.")],
+            [("read", {"path": "p" * 2000}, "x" * 3000)],
+            [("read", {}, "z" * 3000)],
+        ]
+    )
+    fit(messages)
+    assert messages[1]["content"].startswith("task")
+    assert "acme/demo#7" in messages[1]["content"] and "#8" not in messages[1]["content"]
+    assert messages[-1]["content"] == "z" * 3000
+
+
+def test_the_newest_result_survives_a_nudge():
+    messages = conversation([[("read", {}, "x" * 3000)], [("read", {}, "z" * 3500)]])
+    messages += [
+        {"role": "assistant", "content": "I will now"},
+        {"role": "user", "content": "Your reply was cut off."},
+    ]
+    fit(messages)
+    assert "z" * 3000 in messages[-3]["content"]
+
+
+def test_the_limit_is_read_from_a_context_length_error():
+    @beta_tool
+    def read(path: str) -> str:
+        """Read a file."""
+        return "z" * 30_000
+
+    error = {
+        "message": "This endpoint's maximum context length is 131,072 tokens. However, you "
+        "requested about 140000 tokens. Please reduce the length of the messages."
+    }
+    calls = [reply(None, [tool_call("read", {"path": "p"}, f"c{i}")]) for i in range(4)]
+    fake = FakeProvider([*calls, httpx.Response(400, json={"error": error}), reply("done")])
+    run_loop(client_for(fake, "openrouter"), "m", "s", "t", [read], Usage())
+    refused, resent = (len(json.dumps(b["messages"])) for b in fake.bodies[-2:])
+    # smaller than what was refused, but not cut down to the 8,000-token fallback
+    assert 50_000 < resent < refused * 0.8
+
+
+# ---- Stop and long waits -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failure", ["rate limit", "outage", "network"])
+def test_stop_ends_a_wait_within_about_a_second(failure):
+    slept: list[float] = []
+
+    def down(request):
+        if failure == "network":
+            raise httpx.ConnectError("no route", request=request)
+        return httpx.Response(429 if failure == "rate limit" else 503)
+
+    c = ChatClient("groq", api_key="k", transport=httpx.MockTransport(down), sleep=slept.append)
+    result = run_loop(c, "m", "s", "t", [add], Usage(), should_stop=lambda: len(slept) >= 3)
+    assert result == ("", "stopped on request")
+    assert slept == [1.0, 1.0, 1.0]
+
+
+def test_waits_are_as_long_as_asked_when_nobody_stops():
+    slept: list[float] = []
+    fake = FakeProvider([httpx.Response(429, headers={"retry-after": "7.5"}), reply("ok")])
+    text, _ = run_loop(
+        client_for(fake, sleeps=slept), "m", "s", "t", [add], Usage(), should_stop=lambda: False
+    )
+    assert text == "ok" and sum(slept) == 7.5 and max(slept) <= 1
+
+
+def test_briefs_are_kept_when_a_run_is_stopped_during_a_wait(tmp_path):
+    slept: list[float] = []
+    fake = FakeProvider(
+        [reply(None, [tool_call("submit_brief", BRIEF)]), *[httpx.Response(429)] * 7]
+    )
+    briefs, summary, usage = run_agent(
+        "beginner",
+        workspace_dir=str(tmp_path),
+        log=lambda _: None,
+        use_sandbox=False,
+        use_memory=False,
+        provider="groq",
+        model="m",
+        chat_client=client_for(fake, "groq", slept),
+        github=_NoLinks(),
+        should_stop=lambda: bool(slept),
+    )
+    assert [b.title for b in briefs] == ["Fix the thing"]
+    assert summary == "(stopped on request)" and usage.turns == 1 and slept == [1.0]
+
+
+def test_stop_works_while_the_model_list_is_rate_limited(monkeypatch, tmp_path):
+    from functools import partial
+
+    from firstpr import providers
+
+    slept: list[float] = []
+    transport = httpx.MockTransport(lambda request: httpx.Response(429))
+    offline = partial(ChatClient, api_key="k", transport=transport, sleep=slept.append)
+    monkeypatch.setattr(providers, "ChatClient", offline)
+    briefs, summary, _ = run_agent(
+        "beginner",
+        workspace_dir=str(tmp_path),
+        log=lambda _: None,
+        use_sandbox=False,
+        use_memory=False,
+        provider="groq",
+        github=_NoLinks(),
+        should_stop=lambda: bool(slept),
+    )
+    assert briefs == [] and summary == "(stopped on request)" and slept == [1.0]
+
+
+@pytest.mark.parametrize(
+    "asked, said", [("95", "95 seconds"), ("1800", "30 minutes"), ("20000", "6 hours")]
+)
+def test_a_long_retry_after_fails_at_once_and_says_how_long(asked, said):
+    slept: list[float] = []
+    fake = FakeProvider([httpx.Response(429, headers={"retry-after": asked}), reply("too soon")])
+    with pytest.raises(ProviderError, match=f"wait {said}") as info:
+        run_loop(client_for(fake, "groq", slept), "m", "s", "t", [add], Usage())
+    assert info.value.kind == "rate_limit" and slept == [] and len(fake.bodies) == 1
+
+
+# ---- failures that look like an answer ---------------------------------------------------
+
+
+def choice(message: dict | None, finish: str, **extra) -> dict:
+    return {"choices": [{"message": message, "finish_reason": finish, **extra}]}
+
+
+UPSTREAM_DIED = {"code": 502, "message": "Upstream died"}
+HIDDEN_ERRORS = [
+    ({"error": {"code": 429, "message": "limited upstream"}}, "rate_limit", "limited upstream"),
+    ({"error": "something broke"}, "api", "something broke"),
+    (choice({"content": ""}, "error", error=UPSTREAM_DIED), "api", "Upstream died"),
+    (choice({"content": "half an ans"}, "error"), "api", "stopped with an error"),
+    ({"choices": []}, "api", "no choices"),
+    ({}, "api", "no choices"),
+]
+
+
+@pytest.mark.parametrize("body, kind, detail", HIDDEN_ERRORS)
+def test_errors_sent_as_http_200_are_retried_then_raised(body, kind, detail):
+    fake = FakeProvider([body, reply("real answer")])
+    result = run_loop(client_for(fake, "openrouter"), "m", "s", "t", [add], Usage())
+    assert result == ("real answer", "")
+
+    fake = FakeProvider([body] * 7)
+    with pytest.raises(ProviderError, match=detail) as info:
+        run_loop(client_for(fake, "openrouter"), "m", "s", "t", [add], Usage())
+    assert info.value.kind == kind and fake.responses == []
+
+
+def test_an_error_code_inside_http_200_is_respected():
+    fake = FakeProvider([{"error": {"code": 401, "message": "No auth credentials found"}}])
+    with pytest.raises(ProviderError) as info:
+        run_loop(client_for(fake, "openrouter"), "m", "s", "t", [add], Usage())
+    assert info.value.kind == "auth"  # like a real 401: no retries
+
+
+MALFORMED = choice({"role": "assistant"}, "function_call_filter: MALFORMED_FUNCTION_CALL")
+CUT_OFF = choice({"role": "assistant", "content": ""}, "length")
+
+
+@pytest.mark.parametrize("empty", [MALFORMED, choice(None, "stop"), reply("  ")])
+def test_an_empty_reply_gets_a_nudge(empty):
+    fake = FakeProvider([empty, reply("Final summary.")])
+    result = run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+    assert result == ("Final summary.", "")
+    assert "empty" in fake.bodies[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("bad, why", [(MALFORMED, "coming back empty"), (CUT_OFF, "cut off")])
+def test_a_run_that_ends_without_an_answer_says_why(bad, why):
+    fake = FakeProvider([bad] * 3)
+    text, stopped = run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+    assert text == "" and why in stopped
+
+
+def test_only_cut_offs_in_a_row_end_the_run():
+    ok = reply(None, [tool_call("add", {"a": 1, "b": 1})])
+    fake = FakeProvider([CUT_OFF, ok, CUT_OFF, ok, CUT_OFF, ok, CUT_OFF, reply("final")])
+    result = run_loop(client_for(fake), "m", "s", "t", [add], Usage())
+    assert result == ("final", "")

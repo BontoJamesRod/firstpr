@@ -142,6 +142,30 @@ def test_mcp_brief_issue_prompt_asks_for_a_missing_url(server):
     assert "didn't include its URL" in body
 
 
+def test_mcp_server_accepts_a_second_brief_for_the_same_issue(monkeypatch, tmp_path):
+    # Claude Code keeps one server process across /clear, so the second request isn't a duplicate
+    from firstpr import mcp_server
+
+    github = SimpleNamespace(linked_prs=lambda repo, number: [])
+    monkeypatch.setattr(mcp_server, "GitHubClient", lambda: github)
+    server = mcp_server.build_server(str(tmp_path / "ws"), str(tmp_path / "out"))
+    brief = {
+        "repo": "acme/demo",
+        "issue_url": URL,
+        "title": "Fix greet",
+        "difficulty": 2,
+        "fit_reason": "f",
+        "summary": "s",
+        "relevant_files": [],
+        "setup_steps": [],
+        "suggested_approach": [],
+        "open_questions": [],
+    }
+    for _ in range(2):
+        assert "Brief saved" in str(asyncio.run(server.call_tool("submit_brief", brief)))
+    assert len(list((tmp_path / "out").rglob("*.md"))) == 2
+
+
 def test_slash_command_exists():
     from pathlib import Path
 

@@ -21,6 +21,8 @@ from dataclasses import dataclass
 import httpx
 from anthropic.lib.tools import ToolError
 
+from .memory import issue_id_from_url
+
 
 @dataclass(frozen=True)
 class Provider:
@@ -66,25 +68,53 @@ ALL_PROVIDERS = ("anthropic", *PROVIDERS)
 class ProviderError(RuntimeError):
     """`kind` is "auth", "rate_limit", "config", "network" or "api"; `detail` is the provider's
     own message (safe to show: providers don't echo keys back), so the web app can say what
-    really failed."""
+    really failed. `code` is the provider's error code, e.g. Groq's "tool_use_failed"."""
 
-    def __init__(self, message: str, kind: str = "config", detail: str = ""):
+    def __init__(self, message: str, kind: str = "config", detail: str = "", code: str = ""):
         super().__init__(message)
         self.kind = kind
         self.detail = detail
+        self.code = code
 
 
-def _error_detail(r: httpx.Response) -> str:
-    """The human message from an error body. Gemini wraps it in a list: [{"error": {...}}]."""
+class RunStopped(Exception):
+    """Stop was requested while ChatClient was waiting to retry."""
+
+
+STOPPED = "stopped on request"
+
+
+def _json_body(r: httpx.Response) -> dict | None:
+    """The response's JSON object; None when it isn't JSON. Gemini wraps errors in a list:
+    [{"error": {...}}]."""
     try:
         data = r.json()
     except ValueError:
-        return r.text[:300]
+        return None
     if isinstance(data, list) and data:
         data = data[0]
-    err = data.get("error", data) if isinstance(data, dict) else {}
-    msg = err.get("message") if isinstance(err, dict) else None
-    return str(msg or r.text)[:300]
+    return data if isinstance(data, dict) else {}
+
+
+def _hidden_error(body: dict, chat: bool) -> tuple[int, dict] | None:
+    """(status, error) for a failure sent as HTTP 200, else None.
+
+    OpenRouter does this when the model behind it fails: an "error" next to or inside the choices.
+    A chat reply without choices counts too. Taken as an answer, each would end the run silently.
+    """
+    choices = body.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    choice = choice if isinstance(choice, dict) else {}
+    err = body.get("error") or choice.get("error")
+    if not err and choice.get("finish_reason") == "error":
+        err = "the model stopped with an error"
+    if not err and chat and not choice:
+        err = "the reply had no choices"
+    if not err:
+        return None
+    err = err if isinstance(err, dict) else {"message": str(err)}
+    code = str(err.get("code"))
+    return (int(code) if re.fullmatch(r"[45]\d\d", code) else 502), err
 
 
 def _has_key(env: str) -> bool:
@@ -216,8 +246,23 @@ def pick_model(ids: list[str], preferred: tuple[str, ...] = ()) -> str | None:
     return None
 
 
+MAX_WAIT = 90  # seconds; the longest single wait before a retry
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 120:
+        return f"{math.ceil(seconds)} seconds"
+    if seconds < 2 * 3600:
+        return f"{math.ceil(seconds / 60)} minutes"
+    return f"{math.ceil(seconds / 3600)} hours"
+
+
 class ChatClient:
-    """Minimal OpenAI-compatible chat client with retries for free-tier rate limits."""
+    """Minimal OpenAI-compatible chat client with retries for free-tier rate limits.
+
+    `should_stop` is checked about once a second during the waits between retries (they can add
+    up to minutes); when it turns true, the request raises RunStopped."""
 
     def __init__(
         self,
@@ -226,6 +271,7 @@ class ChatClient:
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
         max_retries: int = 6,
+        should_stop: Callable[[], bool] | None = None,
     ):
         self.provider = PROVIDERS[provider]
         key = api_key or provider_key(provider)
@@ -237,6 +283,18 @@ class ChatClient:
         )
         self.sleep = sleep
         self.max_retries = max_retries
+        self.should_stop = should_stop
+
+    def _wait(self, seconds: float) -> None:
+        if self.should_stop is None:
+            self.sleep(seconds)
+            return
+        while not self.should_stop():
+            if seconds <= 0:
+                return
+            self.sleep(min(seconds, 1.0))
+            seconds -= 1.0
+        raise RunStopped
 
     def _request(self, method: str, path: str, **kw) -> dict:
         delay = 5.0
@@ -247,8 +305,8 @@ class ChatClient:
                 # Dropped connections and timeouts are routine on free tiers; retry them like
                 # a 503 instead of failing the whole run.
                 if attempt < self.max_retries:
-                    self.sleep(delay)
-                    delay = min(delay * 2, 90)
+                    self._wait(delay)
+                    delay = min(delay * 2, MAX_WAIT)
                     continue
                 raise ProviderError(
                     f"{self.provider.name} could not be reached after {self.max_retries} "
@@ -256,42 +314,58 @@ class ChatClient:
                     "network",
                     type(e).__name__,
                 ) from e
-            if r.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
-                wait = _retry_after(r) or delay
-                self.sleep(min(wait, 90))
-                delay = min(delay * 2, 90)
+            status, body = r.status_code, _json_body(r)
+            err = (body or {}).get("error") or body
+            if status < 400:
+                if body is None:
+                    raise ProviderError(
+                        f"{self.provider.name} sent a response that isn't JSON: {r.text[:200]!r}",
+                        "api",
+                        r.text[:200],
+                    )
+                hidden = _hidden_error(body, chat=method == "POST")
+                if hidden is None:
+                    return body
+                status, err = hidden
+            asked = _retry_after(r)
+            # A long wait is usually a daily quota: retrying sooner can't work, so don't hold up
+            # the run for it.
+            too_long = status == 429 and asked is not None and asked > MAX_WAIT
+            if status in RETRY_STATUSES and attempt < self.max_retries and not too_long:
+                self._wait(min(asked or delay, MAX_WAIT))
+                delay = min(delay * 2, MAX_WAIT)
                 continue
-            if r.status_code >= 400:
-                detail = _error_detail(r)
-                name = self.provider.name
-                if r.status_code == 401:
-                    raise ProviderError(
-                        f"{name} rejected the API key (401: {detail}). Check "
-                        f"{self.provider.key_env} (a new key is at {self.provider.key_url}).",
-                        "auth",
-                        detail,
-                    )
-                if r.status_code == 429:
-                    raise ProviderError(
-                        f"{name} rate limit: still limited after {self.max_retries} retries "
-                        f"({detail}). Free tiers allow only a few requests per minute and per "
-                        "day; wait and try again, or try another --model.",
-                        "rate_limit",
-                        detail,
-                    )
-                # 403 is often "this model isn't on your plan", not a bad key, so say what
-                # the provider said instead of guessing.
-                raise ProviderError(f"{name} error {r.status_code}: {detail}", "api", detail)
-            try:
-                return r.json()
-            except ValueError as e:
-                detail = r.text[:200]
-                raise ProviderError(
-                    f"{self.provider.name} sent a response that isn't JSON: {detail!r}",
-                    "api",
-                    detail,
-                ) from e
+            raise self._error(status, err, r.text, asked if too_long else None)
         raise AssertionError("unreachable")
+
+    def _error(self, status: int, err, text: str, asked: float | None) -> ProviderError:
+        name = self.provider.name
+        err = err if isinstance(err, dict) else {"message": err}
+        detail, code = str(err.get("message") or text)[:300], str(err.get("code") or "")
+        if status == 401:
+            return ProviderError(
+                f"{name} rejected the API key (401: {detail}). Check "
+                f"{self.provider.key_env} (a new key is at {self.provider.key_url}).",
+                "auth",
+                detail,
+                code,
+            )
+        if status == 429:
+            problem = (
+                f"it asks to wait {_duration(asked)} before the next request ({detail})"
+                if asked
+                else f"still limited after {self.max_retries} retries ({detail})"
+            )
+            return ProviderError(
+                f"{name} rate limit: {problem}. Free tiers allow only a few requests per minute "
+                "and per day; wait and try again, or try another --model.",
+                "rate_limit",
+                detail,
+                code,
+            )
+        # 403 is often "this model isn't on your plan", not a bad key, so say what the provider
+        # said instead of guessing.
+        return ProviderError(f"{name} error {status}: {detail}", "api", detail, code)
 
     def list_models(self) -> list[str]:
         data = self._request("GET", "/models")
@@ -339,32 +413,69 @@ TRIMMED = (
     "[older tool result removed to fit the model's context limit; "
     "call the tool again if you need it]"
 )
+CUT = "\n... [cut to fit the context limit]"
 
 
 def _tokens_from_error(detail: str) -> int | None:
-    m = re.search(r"Limit (\d+)", detail)
-    return int(m.group(1)) if m else None
+    m = re.search(r"(?:Limit|maximum context length is) (\d[\d,]*)", detail)
+    return int(m.group(1).replace(",", "")) if m else None
+
+
+def _rounds(messages: list[dict]) -> list[list[dict]]:
+    """What follows the system prompt and the task, split into rounds: an assistant message plus
+    everything up to the next one. Dropping a whole round keeps every tool call with its result."""
+    rounds: list[list[dict]] = [[]]
+    for m in messages[2:]:
+        if m.get("role") == "assistant":
+            rounds.append([])
+        rounds[-1].append(m)
+    return [r for r in rounds if r]
+
+
+def _tool_results(messages: list[dict]) -> list[dict]:
+    return [m for m in messages if m.get("role") == "tool"]
+
+
+def _receipts(messages: list[dict]) -> list[tuple[dict, str]]:
+    """(tool result, issue) for each brief a round submitted successfully."""
+    out = []
+    calls = messages[0].get("tool_calls") or []
+    # Matched by position, as run_loop appends them: some providers send no call ids.
+    for call, result in zip(calls, _tool_results(messages), strict=False):
+        fn = call.get("function") or {}
+        failed = result["content"].startswith(("Error:", TRIMMED))  # receipts are never trimmed
+        if fn.get("name") == "submit_brief" and not failed:
+            args = fn.get("arguments") or "{}"
+            args = args if isinstance(args, dict) else json.loads(args)
+            url = str(args.get("issue_url", ""))
+            out.append((result, issue_id_from_url(url) or url))
+    return out
 
 
 class ContextBudget:
     """Keeps each request under a provider's token limit (e.g. Groq's free tier allows 8,000
-    tokens per minute, and a single request counts in full). Old tool results are replaced
-    with a short note, oldest first; the latest results and the model's own messages stay.
+    tokens per minute, and a single request counts in full). See `fit` for what goes first.
     Token counts are estimated from characters, conservatively."""
 
     CHARS_PER_TOKEN = 3.0  # JSON and code tokenize densely; under-estimating is what fails
+    MIN_RESULT = 300  # the newest tool results are never cut below this many characters
 
     def __init__(self, tokens: int, output_tokens: int | None = None):
         self.tokens = tokens
         self.output_tokens = output_tokens or max(512, min(2048, tokens // 4))
         self.factor = 1.0
+        self._task: str | None = None  # the task's own text, once a note is added to it
+        self._briefed: list[str] = []  # issues whose submit_brief round was dropped
 
     @property
     def prompt_chars(self) -> int:
         return int((self.tokens - self.output_tokens - 300) * self.CHARS_PER_TOKEN * self.factor)
 
-    def shrink(self) -> None:
+    def shrink(self, sent: int) -> None:
+        """The provider refused a request of `sent` characters: aim lower, and below that size."""
         self.factor *= 0.75
+        if self.prompt_chars >= sent:
+            self.factor *= 0.75 * sent / self.prompt_chars
 
     def cap_result(self, text: str) -> str:
         cap = max(800, self.prompt_chars // 3)
@@ -377,28 +488,59 @@ class ContextBudget:
         return len(json.dumps(messages)) + len(json.dumps(schemas))
 
     def fit(self, messages: list[dict], schemas) -> None:
-        limit = self.prompt_chars
-        if self._size(messages, schemas) <= limit:
+        """Shrink `messages` in place until they fit, giving up the least useful first:
+
+        1. older tool results become a short note, oldest first;
+        2. whole older rounds go, oldest first (the notes and the model's own messages add up);
+        3. the newest results are cut to share the room that's left.
+
+        The system prompt, the task and the receipts of submitted briefs always stay."""
+
+        def fits() -> bool:
+            return self._size(messages, schemas) <= self.prompt_chars
+
+        if fits():
             return
-        # The newest round of tool results (after the last assistant message) is what the
-        # model is working on; trim everything older first, oldest first.
-        last_assistant = max(
-            (i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1
-        )
-        for i, m in enumerate(messages):
-            if self._size(messages, schemas) <= limit:
+        rounds = _rounds(messages)
+        # The newest tool results are what the model is working on, also after a nudge.
+        newest = max((i for i, r in enumerate(rounds) if _tool_results(r)), default=0)
+        for r in rounds[:newest]:
+            receipts = [m for m, _ in _receipts(r)]
+            for m in _tool_results(r):
+                if len(m["content"]) > len(TRIMMED) and not any(m is x for x in receipts):
+                    m["content"] = TRIMMED
+                    if fits():
+                        return
+        for r in rounds[:newest]:
+            del messages[2 : 2 + len(r)]
+            self._note_dropped(messages[1], [issue for _, issue in _receipts(r)])
+            if fits():
                 return
-            if m.get("role") == "tool" and i < last_assistant and m.get("content") != TRIMMED:
-                m["content"] = TRIMMED
-        # Still too big: cut the newest results down to share what's left.
-        newest = [m for m in messages[last_assistant + 1 :] if m.get("role") == "tool"]
-        if newest:
-            over = self._size(messages, schemas) - limit
-            if over > 0:
-                per = max(300, max(len(m["content"]) for m in newest) - over // len(newest))
-                for m in newest:
-                    if len(m["content"]) > per:
-                        m["content"] = m["content"][:per] + "\n... [cut to fit the context limit]"
+        results = [(m, m["content"]) for m in _tool_results(messages)]
+        # The highest cap that fits, so short results stay whole and long ones share the rest.
+        low, high = self.MIN_RESULT, max((len(text) for _, text in results), default=0)
+        while low < high:
+            cap = (low + high + 1) // 2
+            self._cut(results, cap)
+            low, high = (cap, high) if fits() else (low, cap - 1)
+        self._cut(results, low)
+
+    @staticmethod
+    def _cut(results: list[tuple[dict, str]], cap: int) -> None:
+        for m, text in results:
+            m["content"] = text if len(text) <= cap + len(CUT) else text[:cap] + CUT
+
+    def _note_dropped(self, task: dict, briefed: list[str]) -> None:
+        """Say in the task message that rounds are gone and which issues already have a brief, or
+        the model would brief them again. Not a message of its own: some models insist on
+        alternating user and assistant messages."""
+        if self._task is None:
+            self._task = task["content"]
+        self._briefed += briefed
+        note = "Earlier steps were removed to fit the context limit."
+        if self._briefed:
+            note += f" Briefs already submitted (don't redo them): {', '.join(self._briefed)}."
+        task["content"] = f"{self._task}\n\n[{note}]"
 
 
 def context_budget(provider: Provider) -> ContextBudget | None:
@@ -406,6 +548,16 @@ def context_budget(provider: Provider) -> ContextBudget | None:
     raw = os.environ.get("FIRSTPR_CONTEXT_TOKENS", "").strip()
     tokens = int(raw) if raw.isdigit() else provider.context_tokens
     return ContextBudget(tokens) if tokens else None
+
+
+# The provider refused the model's own tool call (Groq answers 400 "tool_use_failed").
+_BAD_CALL = re.compile(
+    r"tool_use_failed|failed to call a function|tool call validation failed|"
+    r"failed to parse tool call",
+    re.I,
+)
+MAX_BAD_CALLS = 3  # per run
+MAX_STALLS = 2  # replies in a row without a tool call or a finished answer
 
 
 def run_loop(
@@ -422,6 +574,8 @@ def run_loop(
 ) -> tuple[str, str]:
     """The agent loop: call the model, run the tools it asks for, repeat until it stops calling
     tools. Returns (final text, why it stopped early or "")."""
+    if should_stop:
+        client.should_stop = should_stop  # Stop must also end the client's waits
     by_name = {t.name: t for t in tools}
     schemas = tool_schemas(tools)
     messages: list[dict] = [
@@ -438,9 +592,11 @@ def run_loop(
             extra["reasoning_effort"] = "low"
         log(f"📏 small context limit ({budget.tokens:,} tokens): older tool results get trimmed")
     final_text = ""
-    cutoffs = 0
+    stalls = bad_calls = 0
     simplified = bool(budget)
-    for _ in range(max_iterations):
+    for turn in range(max_iterations):
+        if turn and should_stop and should_stop():
+            return final_text, STOPPED
         if budget:
             budget.fit(messages, schemas)
         data = None
@@ -448,13 +604,29 @@ def run_loop(
             try:
                 data = client.chat(model=model, messages=messages, tools=schemas, **extra)
                 break
+            except RunStopped:
+                return final_text, STOPPED
             except ProviderError as e:
+                if e.kind == "api" and _BAD_CALL.search(f"{e.code} {e.detail}"):
+                    if bad_calls >= MAX_BAD_CALLS:
+                        raise
+                    # A slip by the model, not a broken request: let it try again.
+                    bad_calls += 1
+                    log("🔁 the model's tool call was malformed; asking it to try again")
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": f"Your last tool call was invalid: {e.detail}\nSend it "
+                            "again with valid JSON arguments that match the tool's parameters.",
+                        }
+                    )
+                    break
                 if e.kind != "api" or attempt == 2:
                     raise
                 if _TOO_LARGE.search(e.detail):
                     # Our estimate was off for this tokenizer; squeeze harder and resend.
                     budget = budget or ContextBudget(_tokens_from_error(e.detail) or 8000)
-                    budget.shrink()
+                    budget.shrink(budget._size(messages, schemas))
                     extra["max_tokens"] = budget.output_tokens
                     log("📏 request too large for the model's limit; trimming more and retrying")
                     budget.fit(messages, schemas)
@@ -464,27 +636,38 @@ def run_loop(
                     schemas, simplified = simplify_schema(schemas), True
                 else:
                     raise
+        if data is None:
+            continue
         usage.add_openai(data.get("usage") or {})
-        choice = (data.get("choices") or [{}])[0]
+        choice = data["choices"][0]
         msg = choice.get("message") or {}
         calls = msg.get("tool_calls") or []
         text = (msg.get("content") or "").strip() if isinstance(msg.get("content"), str) else ""
-        if not calls and choice.get("finish_reason") == "length" and cutoffs < 2:
-            # The reply hit max_tokens before it finished; ask for a short one instead of
-            # treating a half-sentence as the final answer.
-            cutoffs += 1
+        if not calls:
+            cut_off = choice.get("finish_reason") == "length"
+            if text and not cut_off:
+                return text, ""
+            # Not an answer: the reply hit max_tokens before it finished, or it is empty (Gemini
+            # sends that for a malformed tool call). Ask again instead of ending on it.
+            if stalls >= MAX_STALLS:
+                why = "getting cut off" if cut_off else "coming back empty"
+                return text, f"stopped because the model's replies kept {why}"
+            stalls += 1
+            if cut_off:
+                problem = "Your reply was cut off. Be brief: call the next tool"
+            else:
+                log("🔁 the model sent an empty reply; asking it to go on")
+                problem = (
+                    "Your last reply was empty, or its tool call was malformed. Call the next "
+                    "tool with valid JSON arguments"
+                )
             if text:
                 messages.append({"role": "assistant", "content": text})
             messages.append(
-                {
-                    "role": "user",
-                    "content": "Your reply was cut off. Be brief: call the next tool, "
-                    "or give a two-sentence final summary.",
-                }
+                {"role": "user", "content": f"{problem}, or give a two-sentence final summary."}
             )
             continue
-        if not calls:
-            return text, ""
+        stalls = 0
         if text:
             log(f"💭 {text}")
         messages.append(_clean(msg))
@@ -497,8 +680,6 @@ def run_loop(
         final_text = text
         if max_cost_usd is not None and usage.cost_usd >= max_cost_usd:
             return final_text, f"stopped at the ${max_cost_usd:.2f} cost cap"
-        if should_stop and should_stop():
-            return final_text, "stopped on request"
     return final_text, f"stopped after hitting max_iterations={max_iterations}"
 
 

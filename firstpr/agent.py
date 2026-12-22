@@ -185,29 +185,51 @@ class Brief:
 
 
 NEW_FILE_MARK = "(new)"
+# The mark comes after the path. In `app/(new)/page.tsx`, "(new)" is a folder.
+_NEW_FILE = re.compile(r"(?<!/)\(new\)(?=$|[\s`'\":,;.])", re.I)
 
 
 def _bare_path(entry: str) -> str:
-    """`./src/a.py:12 (new)` -> `src/a.py`: the path part of a relevant_files entry."""
-    p = entry.strip().strip("`'\"").replace("\\", "/")
-    p = re.split(r"[\s(]", p, maxsplit=1)[0]
+    """`./src/a.py:12` -> `src/a.py`: a relevant_files entry without quotes or line numbers."""
+    p = entry.strip().strip("`'\"").strip().replace("\\", "/")
     p = re.sub(r"(:\d+(-\d+)?)+$", "", p)
     return re.sub(r"^\./", "", p).strip("/")
 
 
 # Commands a beginner shouldn't paste without checking. Flagged in the brief, not rejected:
 # some are legitimate (rustup's official installer is `curl ... | sh`).
+_DOWNLOAD = r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b"
+# What may stand before the shell's name: `sudo -E`, `/usr/bin/env`, `VERSION=1.2`, `/bin/`.
+_PREFIX = (
+    r"(?:(?:sudo|(?:/[\w./-]*/)?env)\s+|-u\s+[\w-]+\s+|-(?!u\s)[\w-]+(?:=\S*)?\s+|"
+    r"\w+=(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s\"']*)\s+)*(?:/[\w./-]*/)?"
+)
+_SHELL = r"(?:ba|z|k|da)?sh"
+_WORD_END = r"(?![\w/-]|\.\w)"
+# A pipe into a program that runs what it reads. `python -m json.tool` or `node -e "..."` only
+# reads the download as data, so an interpreter that is given its program doesn't count.
+_PIPED_INTO_SHELL = (
+    rf"(?<!\|)\|&?\s*{_PREFIX}(?:(?:{_SHELL}|iex|invoke-expression){_WORD_END}|"
+    rf"(?:python[\d.]*|perl|ruby|node){_WORD_END}"
+    r"(?!(?:\s+-\S+)*\s+(?:(?-i:-[A-Za-z]*[mcep])|--eval|--print)\b))"
+)
+_HOME_OR_ROOT = r"[\"']?(?:/\*?|(?:~|\$home|\$\{home\})[\"']?(?:/\*?)?)[\"']?"
 RISKY_COMMANDS = [
     (
-        re.compile(
-            r"\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|\n]*\|\s*"
-            r"(sudo\s+)?(sh|bash|zsh|ksh|python3?|perl|ruby|node|iex|invoke-expression)\b",
-            re.I,
-        ),
+        re.compile(rf"{_DOWNLOAD}[^\n]*?{_PIPED_INTO_SHELL}", re.I),
         "pipes a download straight into a shell",
     ),
     (
-        re.compile(r"base64\s+(-d|--decode)\b[^|\n]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b", re.I),
+        # bash -c "$(curl ...)", eval "$(curl ...)", bash <(curl ...), source <(curl ...)
+        re.compile(
+            rf"(?:\b{_SHELL}\s+(?:-\S+\s+)*-\w*c|\beval)\s+[\"']?(?:\$\(|`)\s*{_DOWNLOAD}|"
+            rf"(?:\b{_SHELL}|\bsource|(?:^|\s)\.)\s+(?:-\S+\s+)*(?:<\s*)?<\(\s*{_DOWNLOAD}",
+            re.I,
+        ),
+        "runs a download straight in a shell",
+    ),
+    (
+        re.compile(rf"base64\s+(?:-d|--decode)\b[^\n]*?{_PIPED_INTO_SHELL}", re.I),
         "decodes hidden text and runs it",
     ),
     (
@@ -215,8 +237,11 @@ RISKY_COMMANDS = [
         "downloads and runs a PowerShell script",
     ),
     (
+        # any order and spelling of the flags: -rf, -r -f, --recursive --force
         re.compile(
-            r"\brm\s+-[a-z]*r[a-z]*\s+(--no-preserve-root\s+)?(/|~|\$home)(\s|/?$|/\*)", re.I
+            r"\brm\s+(?=(?:-\S+\s+)*(?:-[a-z]*r[a-z]*|--recursive)\s)(?:-\S+\s+)+"
+            rf"{_HOME_OR_ROOT}(?=$|[\s;&|)`])",
+            re.I,
         ),
         "deletes a root or home folder",
     ),
@@ -238,30 +263,51 @@ def risky_step_warnings(setup_steps: list[str], suggested_approach: list[str]) -
     return out
 
 
+def _clone_name(ws: Workspace, repo: str) -> str | None:
+    """The name `repo` was cloned under, or None. GitHub ignores case in names, but folders on
+    Linux don't, so `A/B` has to find the clone of `a/b`."""
+    folder = ws.repo_dir(repo)
+    if (folder / ".git").exists():
+        return repo
+    for other in ws.root.iterdir():
+        if other.name.lower() == folder.name.lower() and (other / ".git").exists():
+            return other.name.replace("__", "/", 1)
+    return None
+
+
 def missing_paths(ws: Workspace, repo: str, files: list[str]) -> list[str]:
-    """Entries of relevant_files that don't exist in the clone and aren't marked (new).
+    """Entries of relevant_files that don't exist in the clone and aren't marked (new), or that
+    point outside it.
 
     Returns [] when the repo isn't cloned (nothing to check against).
     """
     if ws is None:
         return []
     try:
-        if not (ws.repo_dir(repo) / ".git").exists():
-            return []
+        clone = _clone_name(ws, repo)
     except WorkspaceError:
         return []
-    missing = []
-    for entry in files:
-        if NEW_FILE_MARK in entry.lower():
-            continue
-        path = _bare_path(entry)
+    if clone is None:
+        return []
+
+    def found(path: str, test: Callable[[Path], bool]) -> bool:
         try:
-            ok = bool(path) and ws._safe_path(repo, path).exists()
-        except WorkspaceError:
-            ok = False
-        if not ok:
-            missing.append(entry)
-    return missing
+            return bool(path) and test(ws._safe_path(clone, path))
+        except (WorkspaceError, OSError, ValueError):  # outside the repo, or not a usable path
+            return False
+
+    def ok(entry: str) -> bool:
+        if new := _NEW_FILE.search(entry):
+            return found(_bare_path(entry[: new.start()]), lambda p: True)
+        path = _bare_path(entry)
+        if found(path, Path.exists):
+            return True
+        # Text after the path, e.g. "src/a.py (the parser)". Only a file counts here: the first
+        # words of a made-up path are often a real folder.
+        ends = (m.start() for m in re.finditer(r"[\s(:]", path))
+        return any(found(_bare_path(path[:end]), Path.is_file) for end in ends)
+
+    return [entry for entry in files if not ok(entry)]
 
 
 def merged_prs_not_mentioned(gh: GitHubClient, issue_id: str, text: str) -> list:
@@ -341,11 +387,15 @@ def make_tools(
     sandbox: Sandbox | None = None,
     memory: Memory | None = None,
     check_fixed: bool = True,
+    reject_duplicates: bool = True,
 ):
     """Build the agent's tools. They share the GitHub client, workspace and brief list.
 
     With `check_fixed`, `submit_brief` looks up merged pull requests that reference the issue
     and won't accept a brief that ignores them (off in eval mode, where it would leak the fix).
+
+    With `reject_duplicates`, an issue gets one brief per `briefs` list. The MCP server turns it
+    off: its process outlives the conversation, so the list isn't one run.
 
     With `memory`, search results are annotated with issues handled before, and each submitted
     brief is recorded (see docs/design/memory.md).
@@ -509,23 +559,31 @@ def make_tools(
             raise ToolError("verification other than read_only needs evidence (commands + output)")
         if verification != "read_only" and sandbox is None:
             raise ToolError("no sandbox ran in this session, so verification must be read_only")
-        issue_id = issue_id_from_url(issue_url)
-        if not issue_id or not issue_url.startswith("https://github.com/"):
+        try:
+            if not issue_url.startswith("https://github.com/"):
+                raise ValueError("not a github.com URL")
+            # Rebuilt from its parts: the brief's link must not carry anything else along.
+            issue_url = canonical_issue_url(issue_url)
+        except ValueError:
             raise ToolError(
                 f"issue_url must be the issue's GitHub URL, "
                 f"like https://github.com/{repo}/issues/123; got {issue_url!r}"
-            )
+            ) from None
+        issue_id = issue_id_from_url(issue_url) or ""
         if issue_id.split("#")[0].lower() != repo.lower():
             raise ToolError(f"issue_url {issue_url} is not an issue in {repo}")
         # GitHub owner/repo names are case-insensitive
-        if any((issue_id_from_url(b.issue_url) or "").lower() == issue_id.lower() for b in briefs):
+        if reject_duplicates and any(
+            (issue_id_from_url(b.issue_url) or "").lower() == issue_id.lower() for b in briefs
+        ):
             raise ToolError(f"{issue_id} already has a brief in this run; pick another issue")
         missing = missing_paths(ws, repo, relevant_files)
         if missing:
             raise ToolError(
                 "these relevant_files don't exist in the clone: "
                 + ", ".join(missing)
-                + ". Fix the paths (check with list_files or search_code), drop files you didn't "
+                + ". Fix the paths (relative to the repo root; check with list_files or "
+                "search_code), drop files you didn't "
                 f"open, or, for a file the fix must create, add {NEW_FILE_MARK!r} after the path. "
                 "Then call submit_brief again."
             )
@@ -564,7 +622,7 @@ def make_tools(
         briefs.append(brief)
         log(f"✅ brief: {repo} — {title}")
         where = on_brief(brief) if on_brief else None
-        if memory and issue_id:
+        if memory:
             with contextlib.suppress(OSError, ValueError):  # memory must never fail a brief
                 memory.record(issue_id, "briefed", where)
         if where:
@@ -639,7 +697,8 @@ def run_agent(
 
     `max_cost_usd` ends the run after the turn that crosses it (the web app's per-visitor cap);
     `should_stop` is checked after every turn (e.g. the visitor closed the page). Both end the
-    loop between turns, so tool calls already made still finish.
+    loop between turns; a brief submitted in the last turn is still saved. With a free provider,
+    `should_stop` also ends the waits for its rate limit.
 
     `provider` other than "anthropic" ("gemini", "groq", "openrouter") runs the same tools
     through the OpenAI-compatible loop in providers.py, which works on free API keys.
@@ -713,6 +772,8 @@ def run_agent(
             if should_stop and should_stop():
                 stopped = "stopped on request"
                 break
+        if stopped:
+            _save_pending_briefs(final, tools, log)
     except Exception as e:
         # Tokens spent before the failure are still billed; callers that track spend
         # (the web app's daily budget) read them from here.
@@ -735,6 +796,21 @@ def run_agent(
     return briefs, summary, usage
 
 
+def _save_pending_briefs(message, tools, log: Callable[[str], None]) -> None:
+    """Run the submit_brief calls of a turn the loop is stopping at.
+
+    The SDK's runner yields a turn before running its tools, so leaving the loop there would lose
+    a brief that is already paid for. The turn's other calls would only feed a next turn: skip.
+    """
+    submit = next(t for t in tools if t.name == "submit_brief")
+    for block in message.content:
+        if block.type == "tool_use" and block.name == submit.name:
+            try:
+                submit.call(block.input)
+            except Exception as e:  # rejected, or bad arguments; there's no turn left to fix it
+                log(f"⚠️ the last brief wasn't accepted: {e}")
+
+
 def _run_openai_compatible(
     provider, model, chat_client, task, tools, briefs, sandbox, log,
     max_iterations, max_cost_usd, should_stop,
@@ -743,7 +819,7 @@ def _run_openai_compatible(
 
     usage = Usage(prices=(0.0, 0.0, 0.0, 0.0))
     try:
-        client = chat_client or providers.ChatClient(provider)
+        client = chat_client or providers.ChatClient(provider, should_stop=should_stop)
         model = client.resolve_model(model)
         log(f"🤖 model: {provider}/{model}")
         text, stopped = providers.run_loop(
@@ -758,6 +834,8 @@ def _run_openai_compatible(
             max_cost_usd=max_cost_usd,
             should_stop=should_stop,
         )
+    except providers.RunStopped:  # while waiting for the model list, before the loop
+        text, stopped = "", providers.STOPPED
     except Exception as e:
         e.firstpr_usage = usage
         raise
