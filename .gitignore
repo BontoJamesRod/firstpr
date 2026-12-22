@@ -14,3 +14,5 @@ evals/runs/
 # issues `eval grow` already turned down (local cache)
 evals/*.rejected.json
 build/
+# temporary checkouts made by coding agents
+.claude/worktrees/
