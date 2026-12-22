@@ -81,7 +81,7 @@ All configurable by environment variable; defaults are for a small public demo.
 | Runs per visitor per day | 3 | `FIRSTPR_WEB_RUNS_PER_IP` |
 | Runs at the same time per visitor; more get 429 and don't count as one of the day's runs | 1 | fixed |
 | Runs at the same time; more get 503 "busy" | 2 | `FIRSTPR_WEB_MAX_CONCURRENT` |
-| Minutes a run may take before it's stopped | 20 | `FIRSTPR_WEB_MAX_MINUTES` (above 0) |
+| Minutes a run may take before it's stopped (Groq's free tier needs 10-20) | 40 | `FIRSTPR_WEB_MAX_MINUTES` (above 0) |
 | Failed runs given back to a visitor per day | 3 | fixed |
 | Open event streams per run / in total; more get 429 / 503 | 10 / 100 | fixed |
 | Briefs per run | 1–3 | fixed |

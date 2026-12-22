@@ -141,7 +141,8 @@ def _git_args(windows: bool = WINDOWS) -> list[str]:
         "-c",
         "credential.helper=",  # an empty value clears all helpers set before it
         "-c",
-        "http.emptyAuth=true",  # log in as nobody, or curl takes the login from ~/.netrc
+        "http.emptyAuth=true",  # log in as nobody, or curl takes the login from ~/.netrc (see
+        # _git_env for Windows)
         "-c",
         "http.https://github.com/.extraHeader=",
     ]
@@ -153,9 +154,24 @@ def _git_args(windows: bool = WINDOWS) -> list[str]:
 
 
 def _git_env() -> dict[str, str]:
-    """No login prompts, and no Git LFS downloads: a repo's .lfsconfig names any host it likes."""
+    """No login prompts, and no Git LFS downloads: a repo's .lfsconfig names any host it likes.
+
+    Also no ~/.netrc: git's network library (curl) reads logins from it, and the Windows build does
+    so whatever http.emptyAuth says. So git gets a home folder that doesn't exist, and is told
+    where the user's own settings (a proxy, say) are.
+    """
+    env = dict(os.environ)
+    if "GIT_CONFIG_GLOBAL" not in env:
+        home = Path(env.get("HOME") or Path.home())
+        xdg = Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "git" / "config"
+        settings = next((p for p in (home / ".gitconfig", xdg) if p.is_file()), None)
+        if settings:
+            env["GIT_CONFIG_GLOBAL"] = str(settings)
+    nowhere = str(Path.home() / ".firstpr" / "no-home")
     return {
-        **os.environ,
+        **env,
+        "HOME": nowhere,
+        "USERPROFILE": nowhere,  # where Windows looks next
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ASKPASS": "",
         "GCM_INTERACTIVE": "never",

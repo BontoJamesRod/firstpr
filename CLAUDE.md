@@ -12,8 +12,8 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/mcp_server.py`: the same tools + `find_issues` prompt over MCP (`mcp` 2.x `MCPServer`)
 - `firstpr/memory.py`: ~/.firstpr/memory.json of briefed/taken/rejected issues; annotates search
   results, recorded by submit_brief; off in eval mode and when FIRSTPR_MEMORY=off
-- `firstpr/evals.py`: `firstpr eval build|grow|run|score` (dataset of fixed issues, `claude -p` runner,
-  scoring); `grow_dataset` tops a dataset up to a target, balanced by language, resumable
+- `firstpr/evals.py`: `firstpr eval build|grow|check|run|score` (dataset of fixed issues, `claude -p`
+  runner, scoring); `grow_dataset` tops a dataset up, `recheck_dataset` verifies stored answers
 - `firstpr/sandbox.py`: Docker sandbox behind `run_command` (only offered when Docker is up; tests fake the docker CLI)
 - `firstpr/web.py` + `firstpr/static/`: v2 web app (`firstpr web`): FastAPI, SSE events, cost and rate
   limits; calls `run_agent` with sandbox and memory off. Frontend uses `textContent` only (never innerHTML)
@@ -35,6 +35,11 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - The MCP server process outlives `/clear`, so don't keep per-run counters in it
 - Evals: never let the agent see the fix. Eval mode pins the pre-fix commit, hides
   `search_issues`/`read_issue`, and `claude -p` runs with `--strict-mcp-config --tools ""`
+- Evals: a wrong answer key looks like an agent miss. The fixing PR comes from GitHub's closing record,
+  never from mentions; after changing a dataset rule, run `firstpr eval check`
+- Evals: `eval run` starts `python -m firstpr mcp` per case, so don't edit `firstpr/` during a run.
+  Install a frozen copy in its own venv and run from there
+- Coding agents' worktrees sit in `.claude/worktrees/` (ignored): check `git status` before `add -A`
 - Child `claude` processes must not inherit CLAUDE* env vars, and need absolute paths
 - Windows MAX_PATH: clone to `~/.firstpr/workspaces` and pass `-c core.longpaths=true` to git
 - Claude Code splits MCP prompt args on spaces (quotes ignored): keep prompts to one free-text arg

@@ -101,7 +101,9 @@ class Settings:
     daily_budget_usd: float = 10.0
     runs_per_ip: int = 3
     max_concurrent: int = 2
-    max_minutes: float = 20  # a slow or rate-limited run gives its slot back after this long
+    # A stuck run gives its slot back after this long. Honest ones on Groq's free tier (8,000
+    # tokens a minute) take 10-20 minutes, more when two share the quota.
+    max_minutes: float = 40
     effort: str = "medium"
     trust_proxy: bool = False
     # "gemini"/"groq"/"openrouter" run on a free-tier key (providers.py). Their runs cost $0,

@@ -152,12 +152,30 @@ def test_clone_never_uses_the_owners_logins(ws, serve, gitconfig, tmp_path, monk
     assert leftovers(ws) == [] and not ws.repo_dir(REPO).exists()
 
 
-def test_git_never_asks_or_sends_a_saved_header(gitconfig):
+def test_git_keeps_the_users_settings_without_their_home(tmp_path, monkeypatch):
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    env = workspace_module._git_env()
+    assert "GIT_CONFIG_GLOBAL" not in env  # nothing to point at
+    (tmp_path / ".gitconfig").write_text("[http]\nproxy = http://proxy.example\n")
+    env = workspace_module._git_env()
+    assert env["GIT_CONFIG_GLOBAL"] == str(tmp_path / ".gitconfig")
+    # no .netrc or _netrc to find, on any system
+    assert not Path(env["HOME"]).exists() and env["USERPROFILE"] == env["HOME"]
+    get = [*workspace_module._git_args(), "config", "--global", "http.proxy"]
+    assert workspace_module._run_git(get, 10) == (0, "http://proxy.example")
+
+
+def test_git_never_asks_or_sends_a_saved_header(gitconfig, tmp_path, monkeypatch):
+    # Outside any checkout: CI's own has a login header in its settings, and a failing test would
+    # print it.
+    monkeypatch.chdir(tmp_path)
     env = workspace_module._git_env()
     assert env["GIT_TERMINAL_PROMPT"] == "0" and env["GIT_ASKPASS"] == ""
     gitconfig('[http "https://github.com/"]\nextraHeader = "Authorization: basic SAVED"')
     lookup = ["config", "--get-urlmatch", "http.extraHeader", "https://github.com/a/b.git"]
-    assert "SAVED" in git(".", *lookup)
+    assert "SAVED" in git(tmp_path, *lookup)
     code, out = workspace_module._run_git([*workspace_module._git_args(), *lookup], 10)
     assert (code, out) == (0, "")
 

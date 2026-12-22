@@ -38,6 +38,16 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 016: Evals take the answer from GitHub's closing record, and drop what's unclear
+**Decision:** A case's answer key is the one merged pull request GitHub records as closing the
+issue. No such PR, or several: no case. `firstpr eval check` re-verifies a dataset at any time.
+**Why:** The first version took a merged PR that mentioned the issue. Two of the hard set's three
+"misses" were wrong answers, not wrong briefs, and nothing in the results showed it. A smaller set
+with certain answers beats a bigger one with some guessed.
+**Trade-off:** about 1 in 10 candidates is dropped as unclear, and it needs a (free) GitHub token.
+Issues that take several PRs are missing from the set, so it leans towards single-PR fixes, which
+is what a first contribution is.
+
 ## 015: Flag risky setup commands instead of blocking them
 **Decision:** `submit_brief` adds a ⚠️ open question for steps like `curl ... | sh`,
 `base64 -d | sh`, PowerShell `iex` of a download, or `rm -rf ~`, rather than rejecting the

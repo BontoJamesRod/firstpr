@@ -78,11 +78,11 @@ def data(run, kind):
 
 
 def test_a_run_over_the_time_limit_is_told_to_stop_and_says_so_once():
-    run = Run(id="x", started_at=time.time() - 19 * 60)
+    run = Run(id="x", started_at=time.time() - 39 * 60)
     assert run.should_stop() is False
-    run.started_at -= 2 * 60  # 21 minutes now; the default limit is 20
+    run.started_at -= 2 * 60  # 41 minutes now; the default limit is 40
     assert run.should_stop() is True and run.should_stop() is True
-    assert data(run, "log") == ["⏹ this run reached the 20-minute limit, so it was stopped"]
+    assert data(run, "log") == ["⏹ this run reached the 40-minute limit, so it was stopped"]
 
 
 def test_time_limit_frees_the_slot_of_a_run_that_would_never_end():
@@ -102,7 +102,7 @@ def test_time_limit_frees_the_slot_of_a_run_that_would_never_end():
 
 
 @pytest.mark.parametrize(
-    ("value", "minutes"), [("5", 5), ("0.5", 0.5), ("0", 20), ("-3", 20), ("nan", 20), ("x", 20)]
+    ("value", "minutes"), [("5", 5), ("0.5", 0.5), ("0", 40), ("-3", 40), ("nan", 40), ("x", 40)]
 )
 def test_time_limit_setting(monkeypatch, value, minutes):
     monkeypatch.setenv("FIRSTPR_WEB_MAX_MINUTES", value)

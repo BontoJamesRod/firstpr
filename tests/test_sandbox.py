@@ -262,7 +262,7 @@ def test_endless_output_does_not_fill_memory():
     )
     tracemalloc.start()
     try:
-        proc = run_tailed([sys.executable, "-X", "utf8", "-c", code], timeout=50)
+        proc = run_tailed([sys.executable, "-u", "-X", "utf8", "-c", code], timeout=50)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()

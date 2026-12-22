@@ -1,6 +1,64 @@
 # Changelog
 
 ## [Unreleased]
+
+A full review of the code by four independent reviewers found 32 reproduced bugs. All are fixed,
+each with a test that fails on the old code.
+
+**Evals: the published numbers were wrong, in both directions**
+- Answer key: the fixing pull request now comes from GitHub's own record of what closed the issue.
+  It used to be a merged PR that mentioned the issue, and two of the hard set's three misses had
+  the wrong one. Fixes spread over several PRs, issues closed by hand and PRs over 100 files are
+  skipped; renamed files use their name before the fix
+- "Hard" now also rules out partial paths, module paths (`iris.plot`), `{a,b}.json` lists and
+  classes named after the file. 5 of the 25 published hard issues gave the file away
+- Timeouts and failures after real work count as misses. They used to be left out, which could
+  only raise the score. `app/(group)/` folders no longer count as one file
+- **`firstpr eval check [--fix]`:** looks every answer up again and corrects or drops cases
+- **`firstpr eval run --jobs N`:** runs cases at the same time. A run folder remembers its dataset,
+  model and prompt, resumes with them, refuses to mix setups, and never loses cases
+- `eval build` can't overwrite a dataset by accident; `eval grow` remembers rejected issues between
+  runs; with `--sandbox`, the agent has no network, because it could download the fix
+- The hard set is now 100 verified issues from 78 projects in six languages
+
+**Agent and free models**
+- A malformed tool call no longer ends the run: the model is told what was wrong and tries again
+- Long runs under small token limits (Groq) keep room for new results. They used to go blind
+  after about ten steps and then fail
+- Stop works during rate-limit waits, and a limit longer than 90 seconds is reported at once with
+  the time to wait. Provider errors sent as a normal reply are retried
+- A brief submitted in the turn that reaches the cost cap, or as you press Stop, is saved
+- Briefs accept paths with spaces or brackets, reject made-up ones more reliably, and always link
+  the plain issue URL. Risky-command warnings catch more forms (`bash -c "$(curl ...)"`,
+  `sudo -E bash`, `rm -r -f /`) and ignore harmless ones (`curl ... | python -m json.tool`)
+- MCP: the same issue can be briefed again without restarting the server
+
+**Web app**
+- The page recovers when the server restarts or a proxy fails mid-run: it reconnects without losing
+  or repeating anything, or says the run was lost, instead of showing "Working" forever
+- Runs stop after 40 minutes (`FIRSTPR_WEB_MAX_MINUTES`), and each visitor has one run at a time
+- Runs that fail on the server's side before writing a brief don't count against the daily limit
+  (up to 3 a day), and a full disk no longer leaves the site "busy" until a restart
+- A refused start keeps the last run's briefs on the page; opening an old link while starting a new
+  run no longer mixes the two
+- Shuts down within seconds with pages open; event streams are capped (10 per run, 100 in total);
+  IPv6 visitors are limited by /64; provider error text stays in the server log; the page can't be
+  framed
+
+**Cloning, files, sandbox, memory**
+- Security: clones never use your saved GitHub logins, private repositories are refused, and Git
+  LFS files (whose host the repo picks) aren't downloaded. On Windows, paths and symlinks to
+  network shares are never followed
+- Interrupted, parallel or outdated clones are no longer reused; clones refresh after 24 hours
+- Huge files, endless test output and costly regexes can't use up memory; file names that aren't
+  UTF-8 no longer crash the MCP server
+- Expired sandboxes are replaced instead of looking like failing tests, and one that can't be taken
+  offline is removed
+- A damaged memory file is backed up instead of wiped, and two processes can write at once
+- Renamed repositories, moved issues and threads of 31-39 comments are read in full;
+  `search_code` says when a file has more matches than it shows
+
+**Earlier in this release**
 - Fix: a star lookup that failed (usually GitHub's 30-a-minute search quota) was remembered as
   "unknown repo" for as long as the program ran, so `eval build`/`grow` silently skipped those
   repos. Failures are no longer remembered, and the dataset builder stops with the reason

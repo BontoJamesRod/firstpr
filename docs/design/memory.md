@@ -42,7 +42,10 @@ A small local record of issues FirstPR has already handled, so that:
   took work in and to prefer other repos over ones they rejected. Plain `briefed` entries don't
   count: a brief alone says nothing about what the user wanted.
 - CLI: `firstpr memory list`, `firstpr memory mark <owner/name#N> taken|rejected|forget`.
-- Writes are atomic (write to a temp file, then rename), so a crash can't corrupt the file.
+- Writes are atomic (write to a temp file, then rename), so a crash can't corrupt the file, and
+  take a lock file, so a CLI run and the MCP server can't undo each other's entries.
+- A file that can't be read (a stray comma from hand-editing) is renamed to `memory.json.bad-<time>`
+  before a new one is started; it used to be overwritten.
 - `FIRSTPR_MEMORY=off` disables it.
 
 ## Testing

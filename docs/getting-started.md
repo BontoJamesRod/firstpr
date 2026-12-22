@@ -167,7 +167,7 @@ firstpr find --profile "beginner, comfortable with Python, some Flask" --count 2
 You'll see the agent work live. Each line is one tool call it decided to make:
 
 ```
-🔎 search: is:issue is:open no:assignee label:"good first issue" language:python (repos with >= 50 stars)
+🔎 search: is:issue is:open is:public no:assignee label:"good first issue" language:python (repos with >= 50 stars)
 💭 Two candidates look promising; checking the CLI one first.
 📥 clone: someorg/somerepo
 📂 ls: someorg/somerepo/src
@@ -245,7 +245,8 @@ works).
 | `FIRSTPR_WEB_MAX_COST_USD` | 0.75 | A run stops after the turn that crosses this |
 | `FIRSTPR_WEB_DAILY_BUDGET_USD` | 10 | Total spend per day (UTC) before new runs are refused |
 | `FIRSTPR_WEB_RUNS_PER_IP` | 3 | Runs per visitor per day |
-| `FIRSTPR_WEB_MAX_CONCURRENT` | 2 | Runs at the same time |
+| `FIRSTPR_WEB_MAX_CONCURRENT` | 2 | Runs at the same time (one per visitor) |
+| `FIRSTPR_WEB_MAX_MINUTES` | 40 | A run is stopped after this many minutes |
 | `FIRSTPR_WEB_EFFORT` | medium | Effort for web runs |
 | `FIRSTPR_WEB_TRUST_PROXY` | off | Set to `1` behind a hosting proxy, so limits apply per real visitor |
 | `FIRSTPR_WEB_CLIENT_IP_HEADER` | none | A header your host overwrites with the visitor IP (e.g. `cf-connecting-ip`); the server log names the headers it sees on the first run |
@@ -277,15 +278,19 @@ FirstPR can score itself on issues that a merged pull request already fixed: did
 a file the real fix changed? Method and limits: [design/v3-evals.md](design/v3-evals.md).
 
 ```bash
-firstpr eval build --limit 20          # collect closed issues + their fixing PRs -> evals/dataset.jsonl
-firstpr eval run --limit 5             # agent briefs each one via Claude Code (uses your subscription)
-firstpr eval score evals/runs/<run>    # re-score a run; writes results.md
+firstpr eval run --dataset evals/dataset-hard.jsonl --limit 5   # agents brief 5 issues via Claude Code
+firstpr eval run --resume evals/runs/<run> --jobs 4             # the rest, four at a time
+firstpr eval score evals/runs/<run>                             # re-score a run; writes results.md
+firstpr eval check                                              # are the stored answers still right?
+firstpr eval build --limit 20 --out my-set.jsonl                # collect a new set of fixed issues
 ```
 
-- `eval build` needs about 3 GitHub requests per case. Without a token that's ~15 cases per hour;
-  run `gh auth login` once (or set `GITHUB_TOKEN`) for 5,000/hour. `--append` adds to the dataset.
-- `eval run` needs the Claude Code CLI logged in (step 4A). Each case takes a few minutes and uses
-  subscription usage, so start with `--limit 5`. `--resume <run folder>` continues a stopped run.
+- `eval run` needs the Claude Code CLI logged in (step 4A). A case takes about a minute and uses
+  subscription usage (about $0.26), so start with `--limit 5`. `--resume <run folder>` continues a
+  stopped run with the same dataset, model and prompt.
+- `eval check` lists stored answers that are wrong or no longer qualify; `--fix` rewrites the file.
+- `eval build`, `grow` and `check` need a GitHub token: run `gh auth login` once, or set
+  `GITHUB_TOKEN`. (`build` works without one, slowly: GitHub then allows 60 requests an hour.)
 
 ### Growing the hard set to 100 issues
 
@@ -303,8 +308,8 @@ firstpr eval grow --target 100                  # adds hard cases until there ar
 - Each batch is written straight away. If it stops (rate limit, Ctrl+C, a GitHub error), run the
   same command again and it continues. It stops at once, with an explanation, if GitHub refuses
   the lookups (a token that can't read repositories).
-- Expect roughly 10-20 minutes with a token: only about one closed issue in five qualifies as
-  "hard", and each candidate costs 3 GitHub requests. No AI usage is spent building the set.
+- Expect about 15 minutes from scratch: only about one closed issue in eight qualifies as "hard".
+  No AI usage is spent building the set.
 - When it finishes, it prints the `eval run` command for the next step: `--resume` with your last
   run folder runs only the new cases (about $0.26 each on a Claude subscription); a fresh run
   re-scores all of them.
