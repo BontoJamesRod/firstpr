@@ -22,5 +22,5 @@ ENV PYTHONUNBUFFERED=1 \
 EXPOSE 8000
 
 # Hosting platforms set $PORT. Shell form so it expands; exec so the server gets SIGTERM directly
-# and shuts down cleanly on redeploys.
+# and shuts down within seconds on redeploys, even with pages open (docs/design/v2-web-app.md).
 CMD exec firstpr web --host 0.0.0.0 --port ${PORT}

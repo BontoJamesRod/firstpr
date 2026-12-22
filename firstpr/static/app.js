@@ -6,7 +6,11 @@ const $ = (id) => document.getElementById(id);
 const form = $("form"), go = $("go"), stop = $("stop"), msg = $("msg"), logEl = $("log");
 const progress = $("progress");
 const blobUrls = [];  // object URLs behind "Download .md" links
-let source = null, runId = null, timer = null, startedAt = 0, stopped = false;
+let source = null, runId = null, timer = null, startedAt = 0;
+let starting = false;      // a new run was asked for and the server hasn't answered yet
+let seen = -1;             // id of the last event shown, so a replay adds nothing twice
+let outcome = "Finished";  // the progress title once the run ends
+let failures = 0;          // reconnects in a row that didn't get a stream
 
 function el(tag, text, cls) {
   const n = document.createElement(tag);
@@ -45,6 +49,7 @@ const KINDS = [
   ["🧪", "Run", "step"], ["✅", "Brief", "brief"], ["💭", "Thinking", "note"],
   ["🤖", "Model", "setup"], ["🐳", "Sandbox", "setup"], ["📖", "Sandbox", "setup"],
   ["📏", "Context", "setup"], ["⚙️", "Adjusting", "warn"], ["⏹", "Stopped", "warn"],
+  ["🔌", "Connection", "warn"],
 ];
 
 function parseLog(line) {
@@ -195,7 +200,7 @@ function fmtElapsed(ms) {
 function setRunning(running) {
   progress.classList.toggle("is-running", running);
   progress.classList.toggle("is-done", !running);
-  go.disabled = running;
+  go.disabled = running || starting;
   for (const id of ["profile", "language", "count", "issue"]) $(id).disabled = running;
   if (!running) syncIssueMode();  // keep the count locked while an issue URL is filled in
   stop.hidden = !running;
@@ -207,19 +212,55 @@ function setRunning(running) {
   }
 }
 
+function clearRun() {
+  logEl.replaceChildren();
+  $("summary").replaceChildren();
+  blobUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));  // free the last run's downloads
+  $("cards").replaceChildren();
+  $("results").hidden = true;
+  seen = -1;
+  failures = 0;
+  outcome = "Finished";
+}
+
 function finish() {
   if (source) source.close();
   source = null;
   setRunning(false);
-  $("progress-title").textContent = stopped ? "Stopped" : "Finished";
+  $("progress-title").textContent = outcome;
   refreshStatus();
 }
 
+// The server no longer knows this run. Whatever it already showed stays on the page.
+function runLost() {
+  runId = null;
+  forgetRun();
+  outcome = "Interrupted";
+  finish();
+  setMessage("This run was lost: the server restarted, or the run ended over an hour ago. Please start a new one.", true);
+}
+
+// Why a run ended without a brief.
+function noBriefMessage(d) {
+  if (d.stopped === "time") return "This run reached its time limit before it wrote a brief. The AI service may be slow right now, so try again later.";
+  if (d.stopped === "abandoned") return "This run was stopped because its page was closed or offline for over a minute. Start it again and keep the page open.";
+  if (d.stopped) return "This run was stopped before it wrote a brief.";
+  if (d.issue) return "No brief for this issue. The summary below says why.";
+  return "No issue held up this time. Try a broader profile or another language.";
+}
+
 function listen(id) {
-  source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
-  source.addEventListener("log", (e) => appendLog(JSON.parse(e.data)));
-  source.addEventListener("brief", (e) => renderBrief(JSON.parse(e.data)));
-  source.addEventListener("done", (e) => {
+  if (source) source.close();
+  const es = source = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
+  const isNew = (e) => {
+    if (es !== source || Number(e.lastEventId) <= seen) return false;
+    seen = Number(e.lastEventId);
+    return true;
+  };
+  es.addEventListener("log", (e) => { if (isNew(e)) appendLog(JSON.parse(e.data)); });
+  es.addEventListener("brief", (e) => { if (isNew(e)) renderBrief(JSON.parse(e.data)); });
+  es.addEventListener("done", (e) => {
+    if (!isNew(e)) return;
     const d = JSON.parse(e.data);
     const s = $("summary");
     s.replaceChildren();
@@ -227,12 +268,44 @@ function listen(id) {
     const cost = d.cost_usd > 0 ? ` · about $${d.cost_usd.toFixed(2)}` : "";
     const took = d.duration_s != null ? d.duration_s * 1000 : Date.now() - startedAt;
     s.append(el("p", `${d.briefs} brief${d.briefs === 1 ? "" : "s"} · ${d.turns} steps · ${fmtElapsed(took)}${cost}`, "stats"));
-    if (!d.briefs) setMessage("No issue held up this time. Try a broader profile or another language.");
+    if (d.stopped) outcome = "Stopped";
+    setMessage(d.briefs ? "" : noBriefMessage(d));
   });
-  source.addEventListener("error", (e) => {
-    if (e.data) setMessage(JSON.parse(e.data), true);  // server-sent error event
+  es.addEventListener("error", (e) => {
+    if (e.data) {  // sent by the server: the run failed
+      if (!isNew(e)) return;
+      outcome = "Failed";
+      setMessage(JSON.parse(e.data), true);
+    } else if (es === source) {
+      // A dropped connection. EventSource retries by itself, unless the answer wasn't a 200.
+      $("progress-title").textContent = "Reconnecting";
+      if (es.readyState === EventSource.CLOSED) recover(id);
+    }
   });
-  source.addEventListener("end", finish);
+  es.addEventListener("open", () => {
+    if (es !== source) return;
+    if (failures >= NOTICE_AFTER) appendLog("🔌 connected again");
+    failures = 0;
+    if ($("progress-title").textContent === "Reconnecting") $("progress-title").textContent = "Working";
+  });
+  es.addEventListener("end", () => { if (es === source) finish(); });
+}
+
+// EventSource gives up for good on a 404 (the server restarted and lost the run), a proxy's 502
+// or a refused stream (too many open). Ask what became of the run and pick it up from there.
+const NOTICE_AFTER = 3;
+async function recover(id) {
+  source = null;
+  failures += 1;
+  if (failures === NOTICE_AFTER) appendLog("🔌 can't get live updates right now; still trying…");
+  // At most 15 s apart: the server stops a run nobody has asked about for 90 s.
+  await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** (failures - 1), 15000)));
+  if (id !== runId || source) return;  // the page moved on to another run
+  const r = await fetch(`/api/runs/${encodeURIComponent(id)}`).catch(() => null);
+  if (id !== runId || source) return;
+  if (r && r.status === 404) runLost();
+  else if (r && r.ok) listen(id);  // replays from the start; `seen` skips what's already shown
+  else recover(id);
 }
 
 async function refreshStatus() {
@@ -244,16 +317,17 @@ async function refreshStatus() {
   } catch { /* status is decoration only */ }
 }
 
+// The server's own error message, or a readable one when a proxy answered instead (HTML, not JSON).
+async function errorText(r) {
+  const { detail } = await r.json().catch(() => ({}));
+  if (Array.isArray(detail)) return "Check the form: " + detail.map((d) => d.msg).join("; ");
+  return detail || "The server is waking up or busy. Try again in a minute.";
+}
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   setMessage("");
-  stopped = false;
-  logEl.replaceChildren();
-  $("summary").replaceChildren();
-  blobUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));  // free the last run's downloads
-  $("cards").replaceChildren();
-  $("results").hidden = true;
-  go.disabled = true;
+  starting = go.disabled = true;
   try {
     const r = await fetch("/api/runs", {
       method: "POST",
@@ -264,13 +338,11 @@ form.addEventListener("submit", async (e) => {
         count: Number($("count").value),
         issue_url: $("issue").value.trim(),
       }),
-    });
-    const body = await r.json();
-    if (!r.ok) {
-      const detail = Array.isArray(body.detail) ? "Check the form: " + body.detail.map((d) => d.msg).join("; ") : body.detail;
-      throw new Error(detail || `Request failed (${r.status})`);
-    }
-    runId = body.id;
+    }).catch(() => { throw new Error("Couldn't reach the server. Check your connection and try again."); });
+    if (!r.ok) throw new Error(await errorText(r));
+    const { id } = await r.json();
+    clearRun();  // only now: a refused start keeps the last run's briefs on the page
+    runId = id;
     rememberRun(runId);
     progress.hidden = false;
     document.body.classList.add("has-run");
@@ -281,15 +353,22 @@ form.addEventListener("submit", async (e) => {
   } catch (err) {
     setMessage(err.message, true);
     go.disabled = false;
+  } finally {
+    starting = false;
   }
 });
 
 stop.addEventListener("click", async () => {
-  if (!runId) return;
+  const id = runId;
+  if (!id) return;
   stop.disabled = true;
-  stopped = true;
+  setMessage("");
   appendLog("⏹ stopping after the current step…");
-  try { await fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }); } finally { stop.disabled = false; }
+  const r = await fetch(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" }).catch(() => null);
+  stop.disabled = false;
+  if (id !== runId || (r && r.ok)) return;
+  if (r && r.status === 404) runLost();
+  else setMessage("Couldn't reach the server to stop this run. Try again in a moment.", true);
 });
 
 // A pasted issue URL switches the form to "brief this one issue": no search, one brief, and the
@@ -342,12 +421,15 @@ async function resumeFromUrl() {
   if (!RUN_ID.test(id)) { forgetRun(); return; }
   try {
     const r = await fetch(`/api/runs/${encodeURIComponent(id)}`);
-    if (!r.ok) {
+    if (runId || starting) return;  // a new run was started while this one was being looked up
+    if (r.status === 404) {
       forgetRun();
       setMessage("That run's results are gone: they're kept for about an hour, and a server restart clears them. Start a new run below.");
       return;
     }
+    if (!r.ok) throw new Error(`run lookup failed (${r.status})`);
     const info = await r.json();
+    if (runId || starting) return;
     runId = id;
     $("copy-link").hidden = false;
     progress.hidden = false;
@@ -359,7 +441,10 @@ async function resumeFromUrl() {
       startedAt = Date.now() - info.elapsed_s * 1000;  // setRunning resets the clock
     }
     listen(id);
-  } catch { /* offline or server asleep: the form still works */ }
+  } catch {  // offline or the server is waking up. The link may be fine, so keep it
+    if (runId || starting) return;
+    setMessage("Couldn't load the run in this link. Reload the page in a minute to try again.", true);
+  }
 }
 
 $("how-toggle").addEventListener("click", (e) => {

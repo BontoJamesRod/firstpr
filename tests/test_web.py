@@ -111,7 +111,8 @@ def test_concurrency_limit_and_cancel():
     app = create_app(Settings(max_concurrent=1), run_fn=make_fake_run(gate=gate))
     c = TestClient(app)
     run_id = c.post("/api/runs", json={"profile": "beginner"}).json()["id"]
-    busy = c.post("/api/runs", json={"profile": "beginner"})
+    other = TestClient(app, client=("10.0.0.2", 50000))  # one visitor can only have one run
+    busy = other.post("/api/runs", json={"profile": "beginner"})
     assert busy.status_code == 503 and "busy" in busy.json()["detail"]
     assert c.post(f"/api/runs/{run_id}/cancel").json() == {"ok": True}
     assert app.state.manager.runs[run_id].cancel.is_set()
