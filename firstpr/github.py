@@ -13,6 +13,8 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
+from .workspace import is_repo_name
+
 API = "https://api.github.com"
 HEAD_COMMENTS = 10  # in long threads: the first comments kept, before the newest ones
 TIMELINE_PAGES = 3  # 100 events each; enough for nearly every issue
@@ -21,6 +23,19 @@ MAX_RATE_WAIT = 65.0  # seconds; GitHub's search quota (30/minute) resets within
 RATE_WAITS = 3  # how often one request may wait for a quota before giving up
 STARS_PER_QUERY = 50  # repositories per GraphQL star lookup (costs 1 point, whatever the size)
 LINKED_PRS_TTL = 300  # read_issue and submit_brief's merged-fix check ask about the same issue
+VISIBILITY_TTL = 3600  # how long "this repo is public" is believed
+MAX_REDIRECTS = 3
+
+
+class RepoError(httpx.HTTPError):
+    """A repository FirstPR won't read. An httpx error, so callers already handle it."""
+
+
+def _fresh(cache: dict, ttl: float) -> dict:
+    """The entries of a {key: (time, value)} cache that are still valid. Used on every write,
+    so a server that runs for weeks doesn't collect dead ones."""
+    now = time.monotonic()
+    return {k: v for k, v in cache.items() if now - v[0] < ttl}
 
 
 @dataclass
@@ -62,7 +77,8 @@ def build_query(
     # No `stars:` here: it's a repository-search qualifier. In issue search it matches nothing
     # once keywords are present, so star filtering happens after the search (see below).
     parts = [keywords.strip()] if keywords.strip() else []
-    parts += ["is:issue", "is:open", "no:assignee", f'label:"{label}"']
+    # is:public: with a token, GitHub would also search the owner's private repositories.
+    parts += ["is:issue", "is:open", "is:public", "no:assignee", f'label:"{label}"']
     if language:
         parts.append(f"language:{language}")
     return " ".join(parts)
@@ -117,6 +133,7 @@ class GitHubClient:
         self.max_rate_wait = max_rate_wait
         self._graphql_ok = self.authenticated  # GraphQL needs a token; off once it's refused
         self._linked_cache: dict[tuple[str, int], tuple[float, list[LinkedPR]]] = {}
+        self._private: dict[str, tuple[float, bool]] = {}  # repo (lowercase) -> is it private?
         self.cache_ttl = cache_ttl
         self._search_cache: dict[tuple, tuple[float, list[dict]]] = {}
         self._cache_lock = threading.Lock()
@@ -128,7 +145,7 @@ class GitHubClient:
         """One API call, with a couple of quick retries for GitHub's brief outages (dropped
         connections, timeouts, 502/503/504). A used-up quota is waited for only when it resets
         within `max_rate_wait`; otherwise the response comes back and `_check` explains it."""
-        attempt = waits = 0
+        attempt = waits = redirects = 0
         while True:
             try:
                 resp = self._http.request(method, url, **kw)
@@ -141,10 +158,35 @@ class GitHubClient:
                     waits += 1
                     self._sleep(wait)
                     continue
+                target = self._redirect_target(resp)
+                if target and redirects < MAX_REDIRECTS:
+                    redirects += 1
+                    url, kw["params"] = target, None  # the new URL carries the query
+                    continue
                 if resp.status_code not in (502, 503, 504) or attempt == TRANSIENT_RETRIES:
                     return resp
             self._sleep(1.0 * 2**attempt)
             attempt += 1
+
+    @staticmethod
+    def _redirect_target(resp: httpx.Response) -> str | None:
+        """Where GitHub moved this to (renamed repository, transferred issue), if anywhere.
+
+        Only for GET and only within the API itself: our requests carry a token.
+        """
+        location = resp.headers.get("location")
+        if resp.request.method != "GET" or not location or not resp.is_redirect:
+            return None
+        try:
+            target = resp.request.url.join(location)
+        except httpx.InvalidURL:
+            return None
+        api = httpx.URL(API)
+        if (target.scheme, target.host, target.port) != (api.scheme, api.host, api.port):
+            return None
+        if not target.query and resp.request.url.query:
+            target = target.copy_with(query=resp.request.url.query)
+        return str(target)
 
     def _rate_wait(self, resp: httpx.Response) -> float | None:
         """Seconds until a rate limit lifts, if this is one and it's worth waiting for."""
@@ -243,6 +285,8 @@ class GitHubClient:
             found = {i["full_name"].lower(): i.get("stargazers_count") for i in items}
             for r in batch:
                 self._stars[r] = found.get(r.lower())
+            for i in items:
+                self._note_visibility(i["full_name"], i.get("private"))
             batch.clear()
 
         for repo in todo:
@@ -262,7 +306,7 @@ class GitHubClient:
                 owner, _, name = repo.partition("/")
                 fields.append(
                     f"r{n}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
-                    "{ stargazerCount }"
+                    "{ stargazerCount isPrivate }"
                 )
             try:
                 resp = self._request(
@@ -286,6 +330,7 @@ class GitHubClient:
                 node = data.get(f"r{n}")
                 if node:
                     self._stars[repo] = node.get("stargazerCount")
+                    self._note_visibility(repo, node.get("isPrivate"))
                 elif f"r{n}" in missing:
                     self._stars[repo] = None
                 else:
@@ -333,12 +378,46 @@ class GitHubClient:
         items = resp.json().get("items", [])
         if self.cache_ttl > 0:
             with self._cache_lock:
-                now = time.monotonic()
-                self._search_cache = {
-                    k: v for k, v in self._search_cache.items() if now - v[0] < self.cache_ttl
-                }
-                self._search_cache[key] = (now, items)
+                self._search_cache = _fresh(self._search_cache, self.cache_ttl)
+                self._search_cache[key] = (time.monotonic(), items)
         return items
+
+    def _note_visibility(self, repo: str, private: bool | None) -> None:
+        if private is None:
+            return
+        with self._cache_lock:
+            self._private = _fresh(self._private, VISIBILITY_TTL)
+            self._private[repo.lower()] = (time.monotonic(), private)
+
+    def _require_public(self, repo: str) -> None:
+        """Raise RepoError unless `repo` is a public repository.
+
+        The owner's token (or `gh` login) may open private ones, but briefs get shared and the
+        web app answers strangers. An issue doesn't say whether its repo is private, so this
+        costs one request per repo, or none after a star lookup, which tells us as well. Without
+        a token GitHub only shows public repositories, so there's nothing to ask.
+        """
+        if not is_repo_name(repo):
+            raise RepoError(f"invalid repo name: {repo!r} (expected owner/name)")
+        if not self.authenticated:
+            return
+        with self._cache_lock:
+            known = _fresh(self._private, VISIBILITY_TTL).get(repo.lower())
+        if known is None:
+            resp = self._get(f"/repos/{repo}")
+            if resp.status_code == 404:
+                raise httpx.HTTPStatusError(
+                    f"repository {repo} not found", request=resp.request, response=resp
+                )
+            self._check(resp)
+            data = resp.json()
+            private = data.get("private") is not False  # no answer counts as private
+            for name in {repo, data.get("full_name") or repo}:  # they differ after a rename
+                self._note_visibility(name, private)
+        else:
+            private = known[1]
+        if private:
+            raise RepoError(f"{repo} is a private repository; FirstPR only works with public ones")
 
     def get_issue_thread(self, repo: str, number: int, max_comments: int = 30) -> IssueThread:
         """Fetch an issue with its comments and the pull requests that reference it.
@@ -346,6 +425,7 @@ class GitHubClient:
         Long threads keep both ends: the first comments (often maintainer guidance) and the
         newest ones, which is where "I'm working on this" claims and status updates are.
         """
+        self._require_public(repo)
         resp = self._get(f"/repos/{repo}/issues/{number}")
         if resp.status_code == 404:
             raise httpx.HTTPStatusError(
@@ -360,6 +440,13 @@ class GitHubClient:
                 response=resp,
             )
         issue = data
+        moved_from = ""
+        actual = "/".join(str(issue.get("repository_url") or "").split("/")[-2:])
+        if is_repo_name(actual) and actual.lower() != repo.lower():
+            # Renamed repository or transferred issue. The new home needs its own check.
+            self._require_public(actual)
+            moved_from = f"{repo}#{number}"
+            repo, number = actual, int(issue.get("number") or number)
         comments: list[Comment] = []
         skipped = head_len = 0
         total = int(issue.get("comments") or 0)
@@ -378,6 +465,7 @@ class GitHubClient:
             linked_prs=self.linked_prs(repo, number),
             skipped_after=head_len if skipped else -1,
             skipped=skipped,
+            moved_from=moved_from,
         )
 
     def _comment_page(self, repo: str, number: int, per_page: int, page: int) -> list[Comment]:
@@ -408,8 +496,9 @@ class GitHubClient:
         want = max_comments - HEAD_COMMENTS
         last_page = -(-total // want)  # ceil
         tail = self._comment_page(repo, number, want, last_page)
-        if len(tail) < want and last_page > 2:
-            # the last page can be nearly empty; the one before it fills the window
+        if len(tail) < want and last_page > 1:
+            # The last page can be nearly empty; the one before it fills the window. That may be
+            # page 1, but the cut below never reaches back into `head`: total > max_comments.
             tail = self._comment_page(repo, number, want, last_page - 1) + tail
         tail = tail[-want:]
         return head + tail, max(total - len(head) - len(tail), 0), len(head)
@@ -423,13 +512,14 @@ class GitHubClient:
         """
         key = (repo.lower(), int(number))
         with self._cache_lock:
-            hit = self._linked_cache.get(key)
-        if hit and time.monotonic() - hit[0] < LINKED_PRS_TTL:
+            hit = _fresh(self._linked_cache, LINKED_PRS_TTL).get(key)
+        if hit:
             return list(hit[1])
         prs = self._linked_prs(repo, number)
         if prs is not None:
             with self._cache_lock:
-                self._linked_cache[key] = (time.monotonic(), prs)
+                self._linked_cache = _fresh(self._linked_cache, LINKED_PRS_TTL)
+                self._linked_cache[key] = (time.monotonic(), list(prs))
         return prs
 
     def _linked_prs(self, repo: str, number: int) -> list[LinkedPR] | None:
@@ -439,6 +529,7 @@ class GitHubClient:
         often past the first 100 events.
         """
         try:
+            self._require_public(repo)
             events: list = []
             url: str | None = f"/repos/{repo}/issues/{number}/timeline"
             params: dict | None = {"per_page": 100}
@@ -468,6 +559,8 @@ class GitHubClient:
             url = src.get("html_url")
             if ev.get("event") != "cross-referenced" or "pull_request" not in src or not url:
                 continue
+            if (src.get("repository") or {}).get("private"):
+                continue  # a private repo the token can see mentions this public issue
             merged = bool((src.get("pull_request") or {}).get("merged_at"))
             prs[url] = LinkedPR(
                 url=url,
@@ -507,14 +600,21 @@ class IssueThread:
     linked_prs: list[LinkedPR] | None  # None = couldn't check
     skipped_after: int = -1  # index in `comments` after which `skipped` comments were left out
     skipped: int = 0
+    moved_from: str = ""  # "owner/name#5" as asked for, if GitHub redirected us elsewhere
 
     def render(self, body_chars: int = 3000, comment_chars: int = 800) -> str:
         def clip(text: str, n: int) -> str:
             text = text.strip().replace("\r", "")
             return text if len(text) <= n else text[:n] + "…"
 
+        moved = (
+            [f"(moved here from {self.moved_from}; use the new repository name and number)"]
+            if self.moved_from
+            else []
+        )
         lines = [
             f"# {self.repo}#{self.number}: {self.title}",
+            *moved,
             f"state: {self.state} | assignees: {', '.join(self.assignees) or 'none'}"
             f" | labels: {', '.join(self.labels) or 'none'}",
             "",

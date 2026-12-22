@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import subprocess
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -409,7 +410,13 @@ def make_tools(
         # Turn expected failures into ToolError so Claude sees a clean message and can recover.
         try:
             return fn()
-        except (WorkspaceError, SandboxError, httpx.HTTPError) as e:
+        except (
+            WorkspaceError,
+            SandboxError,
+            httpx.HTTPError,
+            subprocess.TimeoutExpired,
+            OSError,  # e.g. a file we aren't allowed to read
+        ) as e:
             raise ToolError(str(e)) from e
 
     @beta_tool

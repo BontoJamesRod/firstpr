@@ -5,13 +5,26 @@ runs a real container and is skipped automatically when Docker isn't running.
 """
 
 import os
+import re
 import subprocess
+import sys
+import threading
+import time
+import tracemalloc
+from pathlib import Path
 
 import pytest
 from anthropic.lib.tools import ToolError
 
 from firstpr.agent import make_tools
-from firstpr.sandbox import Sandbox, SandboxError, detect_ecosystem, tail
+from firstpr.sandbox import (
+    MAX_OUTPUT_CHARS,
+    Sandbox,
+    SandboxError,
+    detect_ecosystem,
+    run_tailed,
+    tail,
+)
 
 
 class FakeDocker:
@@ -25,6 +38,8 @@ class FakeDocker:
         args = cmd[1:]
         self.calls.append(args)
         rc, out, err = self.exec_result if args[0] == "exec" and "timeout" in args else (0, "", "")
+        if args[0] == "inspect":
+            out = "true\n"  # the container is still running
         return subprocess.CompletedProcess(cmd, rc, out, err)
 
     def find(self, first: str) -> list[list[str]]:
@@ -59,7 +74,9 @@ def test_start_uses_locked_down_container(py_repo):
     for flag in ("--cap-drop", "--pids-limit", "--memory", "--cpus", "--rm"):
         assert flag in run
     assert "no-new-privileges" in run and "python:3.12-slim" in run
-    assert ["network", "disconnect", "bridge", "firstpr-acme-demo"] in fake.calls
+    name = run[run.index("--name") + 1]
+    assert name.startswith("firstpr-acme-demo-")
+    assert ["network", "disconnect", "bridge", name] in fake.calls
     assert fake.find("cp"), "repo must be copied in, not mounted"
     assert not any(a in ("-v", "--volume", "--mount") for a in run)
     assert "Network is OFF" in msg
@@ -103,6 +120,186 @@ def test_failed_copy_removes_container(py_repo):
     with pytest.raises(SandboxError, match="copying the repo in failed"):
         sb.start("acme/demo", py_repo)
     assert fake.calls[-1][:2] == ["rm", "-f"] and "acme/demo" not in sb._containers
+
+
+class Engine:
+    """A fake docker that keeps state: which containers exist, their files and their network."""
+
+    def __init__(self):
+        self.containers: dict[str, dict] = {}
+        self.broken: dict[str, str] = {}  # "disconnect" -> error text
+        self.on_exec = lambda command: None
+
+    def __call__(self, cmd, **kwargs):
+        def done(rc=0, out="", err=""):
+            return subprocess.CompletedProcess(cmd, rc, out, err)
+
+        verb, *args = cmd[1:]
+        if verb == "run":
+            self.containers[args[args.index("--name") + 1]] = {"online": True}
+            return done()
+        if verb == "rm":
+            self.containers.pop(args[-1], None)
+            return done()
+        if verb == "cp":
+            self.containers[args[1].split(":")[0]]["files"] = Path(args[0]).name
+            return done()
+        name = {"network": args[-1], "inspect": args[-1]}.get(verb) or (
+            args[2] if args[0] == "--workdir" else args[0]
+        )
+        if name not in self.containers:
+            return done(1, "", f"Error response from daemon: No such container: {name}")
+        box = self.containers[name]
+        if verb == "inspect":
+            return done(0, "true\n")
+        if verb == "network":
+            if args[0] in self.broken:
+                return done(1, "", self.broken[args[0]])
+            box["online"] = args[0] == "connect"
+            return done()
+        if "timeout" in args:
+            self.on_exec(args[-1])
+            if name not in self.containers:
+                return done(137)
+        return done(0, f"files={box.get('files')} online={box['online']}")
+
+
+def _project(tmp_path, name):
+    d = tmp_path / name
+    d.mkdir()
+    (d / "pyproject.toml").write_text("")
+    return d
+
+
+def test_network_that_stays_on_removes_the_sandbox(py_repo):
+    """It used to go unnoticed, and the project's code then ran online."""
+    engine = Engine()
+    sb = Sandbox(runner=engine)
+    sb.start("acme/demo", py_repo)
+    engine.broken["disconnect"] = "endpoint busy"
+    with pytest.raises(SandboxError, match="disconnecting the network failed: endpoint busy.*new"):
+        sb.run("acme/demo", "pip install -e .", network=True)
+    assert engine.containers == {}
+    engine.broken.clear()
+    assert sb.start("acme/demo", py_repo).startswith("Started")
+    assert "online=False" in sb.run("acme/demo", "pytest").output
+
+
+def test_failed_connect_removes_the_sandbox_too(py_repo):
+    engine = Engine()
+    sb = Sandbox(runner=engine)
+    sb.start("acme/demo", py_repo)
+    engine.broken["connect"] = "no such network"
+    with pytest.raises(SandboxError, match="connecting the network failed: no such network"):
+        sb.run("acme/demo", "pip install -e .", network=True)
+    assert engine.containers == {}
+
+
+def test_expired_sandbox_is_replaced_and_the_agent_told(py_repo):
+    """Containers remove themselves after 30 minutes; an MCP server lives for days."""
+    engine = Engine()
+    sb = Sandbox(runner=engine)
+    sb.start("acme/demo", py_repo)
+    assert sb.start("acme/demo", py_repo).endswith("already running.")
+    engine.containers.clear()
+    message = sb.start("acme/demo", py_repo)
+    assert "is gone" in message and "repeat the install steps" in message
+    assert not message.endswith("already running.")  # run_command would hide it
+    assert sb.run("acme/demo", "pytest").exit_code == 0
+
+
+def test_sandbox_that_dies_during_a_command_is_not_a_test_result(py_repo):
+    engine = Engine()
+    sb = Sandbox(runner=engine)
+    sb.start("acme/demo", py_repo)
+    engine.on_exec = lambda command: engine.containers.clear()
+    with pytest.raises(SandboxError, match="stopped during `pytest`.*says nothing about the pro"):
+        sb.run("acme/demo", "pytest")
+    engine.on_exec = lambda command: None
+    assert sb.start("acme/demo", py_repo).startswith("Started")
+
+
+def test_container_names_never_clash(tmp_path):
+    engine = Engine()
+    one, two = Sandbox(runner=engine), Sandbox(runner=engine)  # e.g. MCP server and CLI
+    one.start("a-b/c", _project(tmp_path, "a-b__c"))
+    one.start("a/b-c", _project(tmp_path, "a__b-c"))  # the same name once "/" is replaced
+    two.start("a-b/c", tmp_path / "a-b__c")
+    assert len(engine.containers) == 3
+    two.close_all()
+    assert "files=a-b__c" in one.run("a-b/c", "ls").output
+    assert "files=a__b-c" in one.run("a/b-c", "ls").output
+
+
+def test_install_and_tests_of_one_repo_do_not_overlap(py_repo):
+    """The MCP server runs tool calls in threads: the tests would run while the network is on."""
+    engine = Engine()
+    sb = Sandbox(runner=engine)
+    sb.start("acme/demo", py_repo)
+    installing, results = threading.Event(), []
+
+    def on_exec(command):
+        if command == "install":
+            installing.set()
+            time.sleep(0.2)
+
+    engine.on_exec = on_exec
+    install = threading.Thread(target=lambda: sb.run("acme/demo", "install", network=True))
+    install.start()
+    assert installing.wait(10)
+    results.append(sb.run("acme/demo", "pytest").output)
+    install.join(10)
+    assert "online=False" in results[0]
+
+
+def test_endless_output_does_not_fill_memory():
+    code = (
+        "import sys\n"
+        "for n in range(20_000): print('x' * 200)\n"
+        "print('in between', file=sys.stderr, flush=True)\n"
+        "print('50%\\r100%\\r\\n1 failed é')\n"  # progress bars redraw their line
+        "sys.exit(3)"
+    )
+    tracemalloc.start()
+    try:
+        proc = run_tailed([sys.executable, "-X", "utf8", "-c", code], timeout=50)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 1_000_000  # of 4 MB printed
+    assert proc.returncode == 3 and proc.cut > 3_900_000
+    assert proc.stdout.split()[-7:] == ["in", "between", "50%", "100%", "1", "failed", "é"]
+    assert "\r" not in proc.stdout
+    shown = tail(proc.stdout.strip(), already_cut=proc.cut)
+    assert re.match(r"\.\.\. \(4,0\d\d,\d{3} earlier characters cut\)\n", shown)
+    assert len(shown) < MAX_OUTPUT_CHARS + 60
+
+
+def test_run_tailed_stops_a_command_that_never_ends():
+    code = "while True: print('y' * 1000)"
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_tailed([sys.executable, "-c", code], timeout=0.5)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in for docker is a shell script")
+def test_sandbox_commands_use_the_bounded_reader(tmp_path, py_repo):
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = inspect ]; then echo true; fi\n'
+        'if [ "$2" = --workdir ]; then shift 4; exec "$@"; fi\n'
+    )
+    docker.chmod(0o755)
+    sb = Sandbox(docker=str(docker))
+    sb.start("acme/demo", py_repo)
+    tracemalloc.start()
+    try:
+        result = sb.run("acme/demo", "yes 0123456789 | head -c 5000000; echo end; exit 4")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert result.exit_code == 4 and result.output.endswith("end")
+    assert len(result.output) < MAX_OUTPUT_CHARS + 60 and peak < 1_000_000
 
 
 def _ws_with_clone(tmp_path):

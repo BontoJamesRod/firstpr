@@ -1,11 +1,18 @@
 """Offline tests for memory (never touches the real ~/.firstpr/memory.json)."""
 
 import json
+import os
+import subprocess
+import sys
+import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 
+import firstpr
+from firstpr import memory as memory_module
 from firstpr.agent import make_tools
 from firstpr.github import GitHubClient
 from firstpr.memory import Memory, describe, issue_id_from_url
@@ -55,6 +62,106 @@ def test_corrupt_file_never_crashes(mem):
     assert mem.all() == {}
     mem.record("a/b#1", "briefed")  # and it recovers
     assert json.loads(mem.path.read_text(encoding="utf-8"))["issues"]["a/b#1"]
+
+
+@pytest.mark.parametrize(
+    "encoding", ["utf-8-sig", "utf-16"], ids=["Notepad", "PowerShell 5.1 redirect"]
+)
+def test_file_saved_by_a_windows_editor_still_works(mem, encoding):
+    mem.record("a/b#1", "rejected")
+    mem.path.write_text(mem.path.read_text(encoding="utf-8"), encoding=encoding)
+    assert mem.get("a/b#1")["status"] == "rejected"
+    mem.record("a/b#2", "briefed")
+    assert set(mem.all()) == {"a/b#1", "a/b#2"}
+
+
+@pytest.mark.parametrize("damage", ['{"issues": {"a/b#1": {"status": "rejected",}}}', "[]", "{}"])
+def test_damaged_file_is_kept_as_a_backup(mem, capsys, damage):
+    """One stray comma used to cost every mark: the next brief overwrote the file."""
+    mem.path.write_text(damage, encoding="utf-8")
+    assert mem.all() == {} and mem.all() == {}
+    assert mem.path.read_text(encoding="utf-8") == damage  # reading changes nothing
+    assert capsys.readouterr().err.count("isn't valid JSON, so your marks are ignored") == 1
+    mem.record("x/y#1", "briefed")
+    assert set(mem.all()) == {"x/y#1"}
+    (backup,) = mem.path.parent.glob("memory.json.bad-*")
+    assert backup.read_text(encoding="utf-8") == damage
+    assert backup.name in capsys.readouterr().err
+
+
+def test_empty_file_needs_no_backup(mem):
+    mem.path.write_text("\n")
+    mem.record("a/b#1", "taken")
+    assert [p.name for p in mem.path.parent.iterdir()] == ["memory.json"]
+
+
+def test_file_that_cannot_be_read_is_not_overwritten(mem, monkeypatch):
+    mem.record("a/b#1", "rejected")
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+
+    def denied(self, *args, **kw):
+        raise PermissionError(13, "in use", str(self))
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_bytes", denied)
+        m.setattr(Path, "read_text", denied)
+        assert mem.all() == {}  # a search goes on without its notes
+        with pytest.raises(PermissionError):
+            mem.record("x/y#1", "briefed")
+    assert set(mem.all()) == {"a/b#1"}
+
+
+def test_entries_edited_by_hand_do_not_break_a_run(mem):
+    issues = {
+        "acme/demo#7": "rejected",
+        "acme/demo#8": {"status": ["rejected"]},
+        "acme/demo#9": {"status": "taken", "at": 20261122},
+        "acme/demo#10": {"status": "taken", "at": "2026-11-22T10:00:00+01:00"},
+    }
+    mem.path.write_text(json.dumps({"issues": issues}), encoding="utf-8")
+    tools = {t.name: t for t in make_tools(_gh(), None, [], lambda _: None, memory=mem)}
+    assert "you took 1 issue(s) here before" in tools["search_issues"].call({"min_stars": 0})
+    assert "working on this" in describe(mem.get("acme/demo#10"))
+    mem.record("acme/demo#7", "briefed")
+    on_disk = json.loads(mem.path.read_text(encoding="utf-8"))["issues"]
+    assert on_disk["acme/demo#7"]["status"] == "briefed"
+    assert on_disk["acme/demo#8"] == {"status": ["rejected"]}  # not ours to delete
+
+
+def test_parallel_writers_lose_nothing(mem):
+    code = (
+        "import sys; from firstpr.memory import Memory\n"
+        "for i in range(60): Memory(sys.argv[1]).record(f'{sys.argv[2]}/r#{i}', 'briefed')"
+    )
+    env = {**os.environ, "PYTHONPATH": str(Path(firstpr.__file__).parents[1])}
+    writers = [
+        subprocess.Popen([sys.executable, "-c", code, str(mem.path), name], env=env)
+        for name in ("one", "two", "three")
+    ]
+    assert [w.wait(50) for w in writers] == [0, 0, 0]
+    assert len(mem.all()) == 180
+    assert [p.name for p in mem.path.parent.iterdir()] == ["memory.json"]
+
+
+def test_lock_left_by_a_killed_process_is_ignored(mem):
+    lock = mem.path.with_name("memory.json.lock")
+    for age in (3600, -3600):  # the clock may have been changed since
+        lock.touch()
+        os.utime(lock, (time.time() - age,) * 2)
+        started = time.monotonic()
+        mem.record("a/b#1", "taken")
+        assert time.monotonic() - started < 5 and not lock.exists()
+
+
+def test_a_held_lock_fails_the_write_but_never_the_brief(mem, monkeypatch):
+    monkeypatch.setattr(memory_module, "LOCK_WAIT_S", 0.05, raising=False)
+    mem.path.with_name("memory.json.lock").touch()
+    with pytest.raises(OSError, match="in use by another FirstPR process"):
+        mem.record("a/b#1", "taken")
+    briefs = []
+    tools = {t.name: t for t in make_tools(_gh(), None, briefs, lambda _: None, memory=mem)}
+    assert "saved" in tools["submit_brief"].call(BRIEF)
+    assert len(briefs) == 1 and mem.all() == {}
 
 
 def test_describe():

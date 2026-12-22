@@ -138,16 +138,21 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 
 | Risk | Defense | Where |
 |---|---|---|
-| Agent reads files outside the clone (`../../`, absolute paths) | Paths are resolved, then checked to stay inside the repo dir | `Workspace._safe_path` |
+| Agent reads files outside the clone (`../../`, absolute paths) | Absolute paths are refused; the rest is resolved, then checked to stay inside the repo dir | `Workspace._safe_path` |
 | Symlink in a repo points to your files | Symlinks are skipped by `list_files`, and `_safe_path` resolves them | `workspace.py` |
-| Bad repo name injected into `git clone` | `owner/name` regex check; arguments passed as a list, never through a shell | `Workspace.repo_dir`, `clone` |
-| Giant repo or file floods the context | `--depth 1`, blobs over 2 MB skipped, file/list/grep output capped | `workspace.py` |
+| On Windows, only looking at `\\server\share` sends your login to that server | Network and drive paths are refused as text, before the disk is touched; a repo's symlinks are checked out as plain files | `Workspace._safe_path`, `_git_args` |
+| Bad repo name injected into `git clone` or an API URL | `owner/name` regex check; arguments passed as a list, never through a shell | `is_repo_name` in `workspace.py` |
+| Your GitHub login opens private repos, and briefs get shared | Clones use no saved login (credential helpers, `.netrc`, SSH keys) and never ask for one. With a token, private repos are refused (at most one lookup per repo an hour), searches add `is:public`, and pull requests in private repos aren't listed | `_git_args`, `_git_env`, `_without_ssh` in `workspace.py`; `GitHubClient._require_public` |
+| A repo or a redirect picks which host your machine contacts | Git LFS downloads are off; API redirects (renamed repos) are followed only for GET and only within `api.github.com` | `_git_env`, `GitHubClient._redirect_target` |
+| Giant repo or file floods the context or memory | `--depth 1`; files are read line by line, over 5 MB not at all; long lines and file/list/grep output capped. Git still downloads a repo's big files: nothing limits a clone's size, only its time (180 s per step) | `workspace.py` |
+| A search regex runs forever or eats all memory | Nested repeats are refused by their written-out size, 30 s timeout, 1 GB memory limit (Linux only) | `_check_pattern`, `Workspace.search_code` |
+| A killed run or a second session leaves half a clone, or an old one is used forever | Clones go to a temporary folder and are renamed when complete; a pinned clone must be at its commit; others are replaced after 24 hours | `Workspace.clone` |
 | Runaway loop or cost | `max_iterations` (default 40); `max_cost_usd` stops after the turn that crosses it | `run_agent` |
 | An issue, comment or README tries to steer the agent (prompt injection) | The system prompt says that text is data, never instructions, and that setup commands come only from the project's own docs | `SYSTEM_PROMPT` |
 | A brief tells a beginner to paste a dangerous command | Steps that pipe a download into a shell, run decoded text or delete a root/home folder get a ⚠️ note in the brief | `risky_step_warnings` |
 | The page is hard to read or use for some visitors | axe-core audit (WCAG 2.1 AA) clean in light and dark; focus rings on every control; a test keeps text colors at 4.5:1 or better | `static/index.html`, `tests/test_page_contrast.py` |
 | Huge request bodies tie up the public server | Bodies over 16 KB get 413 before they're read; chunked bodies without a size get 411 | `BodySizeLimit` in `web.py` |
-| GitHub has a brief outage mid-run | Connection errors and 502/503/504 are retried twice (1 s, 2 s); rate limits aren't retried but explained | `GitHubClient._get` |
+| GitHub has a brief outage mid-run | Connection errors and 502/503/504 are retried twice (1 s, 2 s); a rate limit that lifts within 65 s is waited for, a longer one is explained | `GitHubClient._request` |
 | Public web demo runs up a bill | Per-run cost cap, daily budget (running jobs count at their cap, crashed jobs count what they spent), runs per IP, concurrency limit, runs stopped 90 s after their page closes | `web.py`, [v2 design](design/v2-web-app.md) |
 | Model output or issue text injects HTML into the page | Rendered with `textContent` only; CSP `default-src 'self'`; issue links only to github.com | `static/app.js`, `web.py` |
 | Brief cites files that don't exist (hallucinated or mistyped paths) | Each `relevant_files` path must exist in the clone or be marked `(new)`; otherwise `submit_brief` returns a `ToolError` and the model fixes it | `missing_paths` in `agent.py` |
@@ -156,7 +161,9 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 | A free model's small token limit (Groq: 8,000/min) makes requests fail | Older tool results are trimmed to a note, big results capped, the reply size reserved; a "too large" error trims harder and retries | `ContextBudget` in `providers.py` |
 | A tool fails | `ToolError` → returned as `is_error` so the model can recover instead of crashing | `guard()` in `agent.py` |
 | Model refuses a step | Server-side fallback to another model (`fallbacks="default"`) | `run_agent` |
-| Agent runs untrusted code | Only inside a Docker container: repo copied in (no mounts), no network unless `network=true`, all capabilities dropped, CPU/RAM/process limits, per-command kill timeout, self-removing after 30 min | `sandbox.py`, [v1 design](design/v1-docker-sandbox.md) |
+| Agent runs untrusted code | Only inside a Docker container: repo copied in (no mounts), no network unless `network=true`, all capabilities dropped, CPU/RAM/process limits, per-command kill timeout, self-removing after 30 min. Only the end of the output is kept, while it arrives | `sandbox.py`, [v1 design](design/v1-docker-sandbox.md) |
+| Docker itself fails, and that passes for a test result or leaves the network on | A container that can't be taken off the network is removed; one that has expired is replaced, and the agent is told to install again | `Sandbox._network`, `start`, `run` |
+| The memory file is damaged, or two processes write it at once | Writes take a lock; a damaged file is kept as `memory.json.bad-<time>`; a memory problem never fails a run | `memory.py` |
 
 ## Model settings
 

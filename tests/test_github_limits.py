@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from firstpr.evals import build_dataset
-from firstpr.github import MAX_RATE_WAIT, GitHubClient
+from firstpr.github import MAX_RATE_WAIT, GitHubClient, build_query
 
 NOW = "Tue, 22 Dec 2026 11:00:00 GMT"
 NOW_TS = 1797937200
@@ -173,3 +173,52 @@ def test_dataset_build_stops_when_stars_cannot_be_checked():
         client(handler), limit=1, log=lambda m: None, on_rate_limit=stopped.append
     )
     assert cases == [] and len(stopped) == 1
+
+
+def test_redirects_are_followed_only_for_get_and_only_within_the_api():
+    """Requests carry the owner's token, so they mustn't go where a redirect says."""
+    calls = []
+    location = {}
+
+    def handler(req):
+        calls.append((req.method, str(req.url)))
+        if req.url.path in location:
+            return httpx.Response(301, headers={"location": location[req.url.path]})
+        return httpx.Response(200, json={"ok": True})
+
+    gh = client(handler, token="t")
+    api = "https://api.github.com"
+    location["/repos/old/name"] = "/repositories/42"  # a relative one, and the query is missing
+    assert gh.get_json("/repos/old/name", {"page": 2}) == {"ok": True}
+    assert calls[1:] == [("GET", f"{api}/repositories/42?page=2")]
+    location["/repos/old/name"] = f"{api}/repositories/42?page=3"
+    gh.get_json("/repos/old/name", {"page": 2})
+    assert calls[-1] == ("GET", f"{api}/repositories/42?page=3")
+
+    for elsewhere in (
+        "https://evil.example/x",
+        "http://api.github.com/x",
+        "https://api.github.com.evil.example/x",
+        "https://api.github.com:8443/x",
+        "//evil.example/x",
+    ):
+        calls.clear()
+        location["/repos/old/name"] = elsewhere
+        with pytest.raises(httpx.HTTPStatusError):
+            gh.get_json("/repos/old/name")
+        assert calls == [("GET", f"{api}/repos/old/name")]
+
+    calls.clear()
+    location["/graphql"] = f"{api}/other"
+    assert gh._request("POST", "/graphql", json={}).status_code == 301 and len(calls) == 1
+
+    calls.clear()
+    location["/loop"] = "/loop"
+    with pytest.raises(httpx.HTTPStatusError):
+        gh.get_json("/loop")
+    assert len(calls) == 4
+
+
+def test_searches_leave_out_the_owners_private_repos():
+    """With a token, GitHub's issue search covers them as well."""
+    assert " is:public " in build_query("docs", "python")

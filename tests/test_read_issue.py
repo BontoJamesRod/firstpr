@@ -134,6 +134,17 @@ def test_long_threads_keep_the_newest_comments(total):
     assert text.index("c10") < text.index("in between") < text.index(f"c{total}")
 
 
+def test_no_thread_length_leaves_a_gap_nobody_mentions():
+    """31-39 comments used to show 21-29 of them, without the ones just before the last page."""
+    for total in range(25, 75):
+        thread = _long_thread_github(total, []).get_issue_thread("acme/demo", 3940)
+        want = range(1, total + 1)
+        if total > 30:
+            want = [*range(1, 11), *range(total - 19, total + 1)]
+        assert [c.body for c in thread.comments] == [f"c{n}" for n in want], total
+        assert thread.skipped == total - len(want)
+
+
 def test_short_threads_fetch_one_page():
     calls = []
     thread = _long_thread_github(12, calls).get_issue_thread("acme/demo", 3940)
@@ -258,3 +269,150 @@ def test_linked_prs_are_cached_briefly_but_failures_are_not(monkeypatch):
     assert gh.linked_prs("acme/demo", 7) is None  # expired, and GitHub failed: unknown
     status["code"] = 200
     assert gh.linked_prs("acme/demo", 7) == []  # the failure wasn't cached
+
+
+def test_expired_linked_prs_are_dropped_from_the_cache(monkeypatch):
+    from firstpr import github
+
+    clock = [100.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    gh = GitHubClient(
+        token="", transport=httpx.MockTransport(lambda req: httpx.Response(200, json=[]))
+    )
+    for number in range(50):
+        gh.linked_prs("acme/demo", number)
+    clock[0] += github.LINKED_PRS_TTL + 1
+    gh.linked_prs("acme/demo", 99)
+    assert list(gh._linked_cache) == [("acme/demo", 99)]
+
+
+# ---- private repositories -------------------------------------------------------------------
+
+
+def _with_token(repos: dict, calls: list, redirects=None, issue=ISSUE):
+    """GitHub as the owner's token sees it: `repos` maps owner/name -> is it private?"""
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        calls.append(path)
+        if path == "/graphql":
+            data = {"r0": {"stargazerCount": 900, "isPrivate": repos["acme/demo"]}}
+            return httpx.Response(200, json={"data": data})
+        for old, new in (redirects or {}).items():
+            if path.startswith(old):
+                return httpx.Response(
+                    301, headers={"location": "https://api.github.com" + new + path[len(old) :]}
+                )
+        name = path.removeprefix("/repos/").lower()
+        if name in repos:
+            return httpx.Response(200, json={"full_name": name, "private": repos[name]})
+        if path.endswith("/comments"):
+            return httpx.Response(200, json=COMMENTS)
+        if path.endswith("/timeline"):
+            return httpx.Response(200, json=TIMELINE)
+        if "/issues/" in path:
+            return httpx.Response(200, json=issue)
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    return GitHubClient(token="owner-token", transport=httpx.MockTransport(handler))
+
+
+def _read_issue(gh):
+    return {t.name: t for t in make_tools(gh, ws=None, briefs=[], log=lambda _: None)}["read_issue"]
+
+
+def test_private_issues_are_refused_even_if_the_token_can_read_them():
+    calls = []
+    gh = _with_token({"acme/demo": True}, calls)
+    with pytest.raises(ToolError, match="acme/demo is a private repository; FirstPR only works"):
+        _read_issue(gh).call({"repo": "acme/demo", "number": 3940})
+    assert gh.linked_prs("acme/demo", 3940) is None  # submit_brief would quote PR titles
+    assert calls == ["/repos/acme/demo"]  # the issue itself was never fetched
+
+
+def test_the_visibility_check_costs_one_request_per_repo_or_none():
+    calls = []
+    gh = _with_token({"acme/demo": False}, calls)
+    for number in (1, 2, 3):
+        assert "@alice" in _read_issue(gh).call({"repo": "Acme/Demo", "number": number})
+        calls_for_repo = [c for c in calls if c.lower() == "/repos/acme/demo"]
+        assert len(calls_for_repo) == 1
+
+    calls.clear()
+    gh = _with_token({"acme/demo": False}, calls)
+    assert gh.repo_stars("acme/demo") == 900  # every search with a star filter does this
+    assert "@alice" in _read_issue(gh).call({"repo": "acme/demo", "number": 1})
+    assert "/repos/acme/demo" not in calls
+
+
+def test_no_visibility_check_without_a_token():
+    """GitHub only shows public repos then, and the limit is 60 requests an hour."""
+    calls = []
+    _long_thread_github(3, calls).get_issue_thread("acme/demo", 3940)
+    assert len(calls) == 3  # issue, comments, timeline
+
+
+def test_unknown_visibility_counts_as_private():
+    gh = GitHubClient(
+        token="t", transport=httpx.MockTransport(lambda req: httpx.Response(200, json=ISSUE))
+    )
+    with pytest.raises(httpx.HTTPError, match="private"):
+        gh.get_issue_thread("acme/demo", 1)
+
+
+def test_private_pull_requests_are_not_listed_for_a_public_issue():
+    secret = {**TIMELINE[1]["source"]["issue"], "html_url": "u", "title": "Customer X"}
+    secret["repository"] = {"full_name": "acme/internal", "private": True}
+    events = [*TIMELINE, {"event": "cross-referenced", "source": {"issue": secret}}]
+    gh = GitHubClient(
+        token="", transport=httpx.MockTransport(lambda req: httpx.Response(200, json=events))
+    )
+    assert [p.title for p in gh.linked_prs("acme/demo", 1)] == ["Upcast Perplexity"]
+
+
+@pytest.mark.parametrize(
+    "repo", ["../user/repos?x=", "../user?x=", "a/b/../../../gists?", "a/..", "a/b\n", "a/b#", "a"]
+)
+def test_repo_names_cannot_reach_other_api_paths(repo):
+    calls = []
+    gh = _with_token({}, calls)
+    with pytest.raises(ToolError, match="invalid repo name"):
+        _read_issue(gh).call({"repo": repo, "number": 1})
+    assert gh.linked_prs(repo, 1) is None and calls == []
+
+
+# ---- moved repositories and issues ------------------------------------------------------------
+
+
+def _moved(private_target=False, calls=None):
+    issue = {
+        **ISSUE,
+        "number": 12,
+        "repository_url": "https://api.github.com/repos/new/name",
+    }
+    return _with_token(
+        {"acme/demo": False, "new/name": private_target},
+        calls if calls is not None else [],
+        redirects={"/repos/acme/demo/issues/5": "/repositories/42/issues/12"},
+        issue=issue,
+    )
+
+
+def test_moved_issues_are_followed_to_their_new_home():
+    """A renamed repo answers 301: read_issue failed, and a merged fix went unnoticed."""
+    gh = _moved()
+    thread = gh.get_issue_thread("acme/demo", 5)
+    assert (thread.repo, thread.number) == ("new/name", 12)
+    assert [c.author for c in thread.comments] == ["alice", "bob"]
+    assert [p.state for p in thread.linked_prs] == ["merged"]
+    assert (
+        "(moved here from acme/demo#5; use the new repository name and number)" in thread.render()
+    )
+    assert [p.state for p in gh.linked_prs("acme/demo", 5)] == ["merged"]
+
+
+def test_issues_that_moved_to_a_private_repo_are_refused():
+    calls = []
+    with pytest.raises(httpx.HTTPError, match="new/name is a private repository"):
+        _moved(private_target=True, calls=calls).get_issue_thread("acme/demo", 5)
+    assert not any(c.endswith(("/comments", "/timeline")) for c in calls)
