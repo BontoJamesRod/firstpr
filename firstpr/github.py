@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -15,6 +17,9 @@ API = "https://api.github.com"
 HEAD_COMMENTS = 10  # in long threads: the first comments kept, before the newest ones
 TIMELINE_PAGES = 3  # 100 events each; enough for nearly every issue
 TRANSIENT_RETRIES = 2  # quick retries for dropped connections and 502/503/504
+MAX_RATE_WAIT = 65.0  # seconds; GitHub's search quota (30/minute) resets within this
+RATE_WAITS = 3  # how often one request may wait for a quota before giving up
+STARS_PER_QUERY = 50  # repositories per GraphQL star lookup (costs 1 point, whatever the size)
 LINKED_PRS_TTL = 300  # read_issue and submit_brief's merged-fix check ask about the same issue
 
 
@@ -80,10 +85,14 @@ class GitHubClient:
         transport: httpx.BaseTransport | None = None,  # tests pass httpx.MockTransport
         cache_ttl: float = 0,
         sleep=time.sleep,  # tests pass a no-op
+        max_rate_wait: float = MAX_RATE_WAIT,
     ):
         """`cache_ttl` > 0 caches issue-search results for that many seconds. The web app
         shares one client across visitors with a cache, so repeated searches don't each spend
-        GitHub's rate limit."""
+        GitHub's rate limit.
+
+        `max_rate_wait`: when a quota is used up but resets within this many seconds (the
+        search quota is per minute), wait for it instead of failing. 0 never waits."""
         # token=None means "find one": GITHUB_TOKEN, else a logged-in GitHub CLI. "" means none.
         if token is None:
             token = os.environ.get("GITHUB_TOKEN") or ""
@@ -105,29 +114,57 @@ class GitHubClient:
         )
         self._stars: dict[str, int | None] = {}
         self._sleep = sleep
+        self.max_rate_wait = max_rate_wait
+        self._graphql_ok = self.authenticated  # GraphQL needs a token; off once it's refused
         self._linked_cache: dict[tuple[str, int], tuple[float, list[LinkedPR]]] = {}
         self.cache_ttl = cache_ttl
         self._search_cache: dict[tuple, tuple[float, list[dict]]] = {}
         self._cache_lock = threading.Lock()
 
     def _get(self, url: str, params: dict | None = None) -> httpx.Response:
-        """GET with a couple of quick retries for GitHub's brief outages (dropped connections,
-        timeouts, 502/503/504). Rate limits (403/429) are not retried: they last until the
-        window resets, and `_check` explains that."""
-        for attempt in range(TRANSIENT_RETRIES + 1):
+        return self._request("GET", url, params=params)
+
+    def _request(self, method: str, url: str, **kw) -> httpx.Response:
+        """One API call, with a couple of quick retries for GitHub's brief outages (dropped
+        connections, timeouts, 502/503/504). A used-up quota is waited for only when it resets
+        within `max_rate_wait`; otherwise the response comes back and `_check` explains it."""
+        attempt = waits = 0
+        while True:
             try:
-                resp = self._http.get(url, params=params)
+                resp = self._http.request(method, url, **kw)
             except httpx.TransportError:
                 if attempt == TRANSIENT_RETRIES:
                     raise
             else:
+                wait = self._rate_wait(resp)
+                if wait is not None and waits < RATE_WAITS:
+                    waits += 1
+                    self._sleep(wait)
+                    continue
                 if resp.status_code not in (502, 503, 504) or attempt == TRANSIENT_RETRIES:
                     return resp
             self._sleep(1.0 * 2**attempt)
-        raise AssertionError("unreachable")
+            attempt += 1
 
-    @staticmethod
-    def _check(resp: httpx.Response) -> None:
+    def _rate_wait(self, resp: httpx.Response) -> float | None:
+        """Seconds until a rate limit lifts, if this is one and it's worth waiting for."""
+        if resp.status_code not in (403, 429):
+            return None
+        retry_after = resp.headers.get("retry-after", "")
+        reset = resp.headers.get("x-ratelimit-reset", "")
+        if retry_after.isdigit():  # the secondary limit (too many requests at once)
+            wait = float(retry_after)
+        elif resp.headers.get("x-ratelimit-remaining") == "0" and reset.isdigit():
+            try:  # GitHub's own clock, so a wrong local clock doesn't matter
+                now = parsedate_to_datetime(resp.headers["date"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                now = time.time()
+            wait = max(int(reset) - now, 0) + 1
+        else:
+            return None
+        return wait if wait <= self.max_rate_wait else None
+
+    def _check(self, resp: httpx.Response) -> None:
         """raise_for_status, with messages the agent (and a human) can act on."""
         if resp.status_code == 401:
             raise httpx.HTTPStatusError(
@@ -142,9 +179,24 @@ class GitHubClient:
                 datetime.fromtimestamp(int(reset)).strftime("%H:%M") if reset.isdigit() else "soon"
             )
             limit = resp.headers.get("x-ratelimit-limit", "?")
+            hint = (
+                ""
+                if self.authenticated
+                else " Without a token the limit is 60/hour; set GITHUB_TOKEN in .env for "
+                "5,000/hour."
+            )
             raise httpx.HTTPStatusError(
-                f"GitHub rate limit reached ({limit} requests per window); it resets at {when}. "
-                "Without a token the limit is 60/hour; set GITHUB_TOKEN in .env for 5,000/hour.",
+                f"GitHub rate limit reached ({limit} requests per window); it resets at {when}."
+                + hint,
+                request=resp.request,
+                response=resp,
+            )
+        if resp.status_code in (403, 429) and (
+            "retry-after" in resp.headers or "secondary rate limit" in resp.text.lower()
+        ):
+            raise httpx.HTTPStatusError(
+                "GitHub secondary rate limit: too many requests at once. Wait a minute or two, "
+                "then try again.",
                 request=resp.request,
                 response=resp,
             )
@@ -156,14 +208,21 @@ class GitHubClient:
         self._check(resp)
         return resp.json()
 
-    def fetch_stars(self, repos: list[str]) -> None:
+    def fetch_stars(self, repos: list[str], strict: bool = False) -> None:
         """Look up star counts for many repos in as few requests as possible (cached).
 
-        Uses repository search with several `repo:` qualifiers per query, so 20 repos cost one
-        search request instead of 20 calls against the 60/hour core limit that read_issue needs.
-        Repos that can't be looked up stay None (unknown).
+        With a token: one GraphQL request per 50 repos, on its own quota. Without one (or if
+        GraphQL is refused): repository search with several `repo:` qualifiers per query, so 20
+        repos cost a few search requests instead of 20 calls against the 60/hour core limit that
+        read_issue needs.
+
+        A repo GitHub doesn't know is remembered as None. A *failed* lookup isn't remembered, so
+        the next call tries again; with `strict` it raises, for callers that would otherwise
+        mistake "couldn't ask" for "unknown repo" (the dataset builder skips those).
         """
         todo = [r for r in dict.fromkeys(repos) if r not in self._stars]
+        if self._graphql_ok:
+            todo = self._stars_by_graphql(todo)
         batch: list[str] = []
 
         def flush() -> None:
@@ -172,9 +231,13 @@ class GitHubClient:
             q = " ".join(f"repo:{r}" for r in batch)
             try:
                 resp = self._get("/search/repositories", params={"q": q, "per_page": 100})
-                items = resp.json().get("items", []) if resp.is_success else []
-            except httpx.HTTPError:
-                items = []
+                self._check(resp)
+                items = resp.json().get("items", [])
+            except (httpx.HTTPError, ValueError):
+                batch.clear()
+                if strict:
+                    raise
+                return
             found = {i["full_name"].lower(): i.get("stargazers_count") for i in items}
             for r in batch:
                 self._stars[r] = found.get(r.lower())
@@ -186,6 +249,46 @@ class GitHubClient:
                 flush()
             batch.append(repo)
         flush()
+
+    def _stars_by_graphql(self, repos: list[str]) -> list[str]:
+        """Cache stars for `repos` through GraphQL; returns the ones it couldn't answer for."""
+        left: list[str] = []
+        for i in range(0, len(repos), STARS_PER_QUERY):
+            chunk = repos[i : i + STARS_PER_QUERY]
+            fields = []
+            for n, repo in enumerate(chunk):
+                owner, _, name = repo.partition("/")
+                fields.append(
+                    f"r{n}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
+                    "{ stargazerCount }"
+                )
+            try:
+                resp = self._request(
+                    "POST", "/graphql", json={"query": "query { " + " ".join(fields) + " }"}
+                )
+                body = resp.json() if resp.is_success else {}
+                data = body.get("data") if isinstance(body, dict) else None
+            except (httpx.HTTPError, ValueError):
+                return left + repos[i:]
+            if not isinstance(data, dict):
+                limited = resp.headers.get("x-ratelimit-remaining") == "0"
+                if resp.status_code in (401, 403, 404) and not limited:
+                    self._graphql_ok = False  # refused (token, proxy): use search from now on
+                return left + repos[i:]
+            missing = {
+                (e.get("path") or [None])[0]
+                for e in body.get("errors") or []
+                if e.get("type") == "NOT_FOUND"
+            }
+            for n, repo in enumerate(chunk):
+                node = data.get(f"r{n}")
+                if node:
+                    self._stars[repo] = node.get("stargazerCount")
+                elif f"r{n}" in missing:
+                    self._stars[repo] = None
+                else:
+                    left.append(repo)
+        return left
 
     def repo_stars(self, repo: str) -> int | None:
         """Star count for owner/name, cached. None if it couldn't be looked up."""

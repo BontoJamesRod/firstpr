@@ -180,6 +180,12 @@ def build_dataset(
             items = gh.get_json(
                 "/search/issues", {"q": q, "per_page": 50, "page": page, "sort": "updated"}
             ).get("items", [])
+            if min_stars:
+                # batched, not one call per repo; strict, so a failed lookup can't pass for an
+                # unknown repo and silently drop its issues
+                gh.fetch_stars(
+                    ["/".join(i["repository_url"].split("/")[-2:]) for i in items], strict=True
+                )
         except httpx.HTTPStatusError as e:
             if rate_limited(e):
                 return cases
@@ -190,9 +196,6 @@ def build_dataset(
             page_sizes.append(len(items))
         if not items:
             break
-        if min_stars:
-            # one batched repository search per page (search quota, not the 60/hour core budget)
-            gh.fetch_stars(["/".join(i["repository_url"].split("/")[-2:]) for i in items])
         for item in items:
             if len(cases) >= limit:
                 break

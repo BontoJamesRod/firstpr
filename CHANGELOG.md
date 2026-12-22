@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+- Fix: a star lookup that failed (usually GitHub's 30-a-minute search quota) was remembered as
+  "unknown repo" for as long as the program ran, so `eval build`/`grow` silently skipped those
+  repos. Failures are no longer remembered, and the dataset builder stops with the reason
+- With a token, star counts for 50 repos now cost one GraphQL request (its own quota) instead of
+  about six searches; without one, or if GraphQL is refused, the search fallback is unchanged
+- GitHub quotas that reset within about a minute are waited out instead of failing the call;
+  GitHub's "too many requests at once" limit is named and waited out too
 - **`firstpr eval grow --target 100`:** tops the hard eval set up to a target in one command,
   balanced across Python, TypeScript, JavaScript, Go, Rust and Java, with at most 2 cases per
   repo (counting cases already in the file). Saves each batch as it goes, so it resumes after a

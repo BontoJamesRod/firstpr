@@ -45,6 +45,8 @@ class FakeGitHub:
             return httpx.Response(
                 200, json={"items": [{"full_name": r, "stargazers_count": 500} for r in names]}
             )
+        if p == "/graphql":
+            return httpx.Response(404, json={})  # not offered here: falls back to search
         self.core_calls += 1
         if self.limit_after is not None and self.core_calls > self.limit_after:
             return httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={})

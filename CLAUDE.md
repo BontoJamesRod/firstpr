@@ -30,7 +30,8 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 ## Gotchas found in real runs
 - GitHub issue search ignores/breaks on `stars:`; filter stars after the search (`fetch_stars`)
 - Unauthenticated core API = 60 requests/hour, shared by read_issue. Never spend it per-repo:
-  star lookups use one batched `/search/repositories?q=repo:a repo:b...` (separate search quota)
+  star lookups use one GraphQL request per 50 repos with a token, else batched
+  `/search/repositories?q=repo:a repo:b...` (search quota: 30/minute). Never cache a failed lookup
 - The MCP server process outlives `/clear`, so don't keep per-run counters in it
 - Evals: never let the agent see the fix. Eval mode pins the pre-fix commit, hides
   `search_issues`/`read_issue`, and `claude -p` runs with `--strict-mcp-config --tools ""`
