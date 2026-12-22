@@ -139,9 +139,12 @@ def test_secondary_limits_are_waited_out_or_named():
         return httpx.Response(200, json={"items": []})
 
     assert client(handler, sleeps=sleeps).search_issues("q") == [] and sleeps == [30.0]
+    # often no retry-after at all: wait the minute GitHub's docs ask for
     body = {"message": "You have exceeded a secondary rate limit."}
+    sleeps.clear()
     with pytest.raises(httpx.HTTPStatusError, match="secondary rate limit"):
-        client(lambda r: httpx.Response(403, json=body)).search_issues("q")
+        client(lambda r: httpx.Response(403, json=body), sleeps=sleeps).search_issues("q")
+    assert sleeps == [60.0] * 3
 
 
 def test_token_hint_only_without_a_token():

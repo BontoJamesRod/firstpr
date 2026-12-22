@@ -160,6 +160,8 @@ class GitHubClient:
             except (KeyError, TypeError, ValueError):
                 now = time.time()
             wait = max(int(reset) - now, 0) + 1
+        elif "secondary rate limit" in resp.text.lower():
+            wait = 60.0  # no time given: GitHub's docs say to wait at least a minute
         else:
             return None
         return wait if wait <= self.max_rate_wait else None
