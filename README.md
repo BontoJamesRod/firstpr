@@ -49,6 +49,8 @@ On **100 real issues** from 78 projects in six languages, each later fixed by a 
 
 Briefs used to mix files to change with files worth reading; splitting them took the briefs with no unneeded code file from 39 to 74 of 100 ([how it was tested](docs/design/files-to-change.md)). An earlier 25-issue result was withdrawn after a review found flaws in that set; every answer in this one comes from GitHub's own record of the fix.
 
+These results are with Claude. The live demo runs a smaller free model, which hasn't been scored.
+
 The fix is hidden from the agent (no issue thread, no search, clone pinned to the pre-fix commit). [Full results and every miss](docs/eval-results.md) · [method](docs/design/v3-evals.md)
 
 ## How it works

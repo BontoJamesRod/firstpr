@@ -38,6 +38,14 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 018: Under a small context limit, remember the steps, not only the newest results
+**Decision:** When old results are trimmed, the task message lists the calls made so far, and the
+start of the last issue read stays. Repeated calls are pointed out, not blocked.
+**Why:** A live run on Groq forgot its work and restarted until its 30 steps were gone. Not blocked,
+because a trimmed file sometimes has to be read again.
+**Trade-off:** up to 1,200 characters of a tight budget. The list holds only the model's own calls;
+issue text stays in a tool result, so strangers' words never join the instructions.
+
 ## 017: Two file lists in a brief, and a check that ties one to the steps
 **Decision:** `submit_brief` takes `files_to_change` and `files_to_read`, and sends a brief back once
 if a file to change isn't mentioned in any suggested step.

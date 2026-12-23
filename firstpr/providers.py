@@ -453,24 +453,95 @@ def _receipts(messages: list[dict]) -> list[tuple[dict, str]]:
     return out
 
 
+def _issue_result(messages: list[dict]) -> dict | None:
+    """The result of a round's successful read_issue call: what the model is working on."""
+    calls = messages[0].get("tool_calls") or []
+    for call, result in zip(calls, _tool_results(messages), strict=False):
+        name = (call.get("function") or {}).get("name")
+        if name == "read_issue" and not result["content"].startswith(("Error:", TRIMMED)):
+            return result
+    return None
+
+
+class Steps:
+    """What a run has done so far, one short line per tool call.
+
+    A small context limit removes old results, and a live run on Groq then started over again and
+    again: it read one issue five times and never wrote a brief. This list outlives the results.
+    It holds only the model's own calls, no text from issues or repositories, because it goes into
+    the task message, which the model obeys.
+    """
+
+    MAX_CHARS = 1200
+
+    def __init__(self):
+        self.counts: dict[str, int] = {}
+        self.failed: set[str] = set()
+
+    def add(self, name: str, raw_args, result: str) -> str:
+        """Record a call. Returns its result, with a remark in front if it was made before."""
+        try:
+            args = raw_args if isinstance(raw_args, dict) else json.loads(raw_args or "{}")
+            values = [str(v) for v in args.values() if v not in ("", None)]
+        except (ValueError, AttributeError):
+            return result  # not a usable call; the error says so
+        if name == "submit_brief":
+            return result  # receipts are kept on their own
+        line = " ".join(f"{name} {' '.join(values)}".split())[:140]
+        self.counts[line] = self.counts.pop(line, 0) + 1  # newest last
+        if result.startswith("Error:"):
+            self.failed.add(line)
+            return result
+        self.failed.discard(line)
+        if (n := self.counts[line]) == 1:
+            return result
+        return (
+            f"[You have now made this exact call {n} times. Don't start over: use this result, "
+            f"then take a new step or call submit_brief.]\n{result}"
+        )
+
+    def __str__(self) -> str:
+        lines: list[str] = []
+        room = self.MAX_CHARS
+        for line, n in reversed(self.counts.items()):
+            text = line + (f" (x{n})" if n > 1 else "") + (" FAILED" if line in self.failed else "")
+            room -= len(text) + 3
+            if room < 0:
+                lines.append("...")
+                break
+            lines.append(text)
+        return "\n".join(f"- {x}" for x in reversed(lines))
+
+
 class ContextBudget:
     """Keeps each request under a provider's token limit (e.g. Groq's free tier allows 8,000
     tokens per minute, and a single request counts in full). See `fit` for what goes first.
     Token counts are estimated from characters, conservatively."""
 
-    CHARS_PER_TOKEN = 3.0  # JSON and code tokenize densely; under-estimating is what fails
+    CHARS_PER_TOKEN = 3.0  # until the provider reports real counts; see `learn`
+    KEPT_ISSUE = 900  # characters kept of the issue being worked on
     MIN_RESULT = 300  # the newest tool results are never cut below this many characters
 
     def __init__(self, tokens: int, output_tokens: int | None = None):
         self.tokens = tokens
         self.output_tokens = output_tokens or max(512, min(2048, tokens // 4))
         self.factor = 1.0
+        self.chars_per_token = self.CHARS_PER_TOKEN
+        self._worst_ratio = float("inf")
+        self.steps: Steps | None = None
         self._task: str | None = None  # the task's own text, once a note is added to it
         self._briefed: list[str] = []  # issues whose submit_brief round was dropped
 
     @property
     def prompt_chars(self) -> int:
-        return int((self.tokens - self.output_tokens - 300) * self.CHARS_PER_TOKEN * self.factor)
+        return int((self.tokens - self.output_tokens - 300) * self.chars_per_token * self.factor)
+
+    def learn(self, sent: int, prompt_tokens) -> None:
+        """Use the provider's own count. The first guess is low on purpose, and on a small limit
+        that wasted a quarter of the room. The densest request so far decides, with a margin."""
+        if isinstance(prompt_tokens, int) and prompt_tokens >= 500:
+            self._worst_ratio = min(self._worst_ratio, sent / prompt_tokens)
+            self.chars_per_token = max(self.CHARS_PER_TOKEN, min(4.0, 0.92 * self._worst_ratio))
 
     def shrink(self, sent: int) -> None:
         """The provider refused a request of `sent` characters: aim lower, and below that size."""
@@ -495,7 +566,8 @@ class ContextBudget:
         2. whole older rounds go, oldest first (the notes and the model's own messages add up);
         3. the newest results are cut to share the room that's left.
 
-        The system prompt, the task and the receipts of submitted briefs always stay."""
+        The system prompt, the task, the list of steps, the start of the issue being worked on and
+        the receipts of submitted briefs always stay."""
 
         def fits() -> bool:
             return self._size(messages, schemas) <= self.prompt_chars
@@ -505,15 +577,28 @@ class ContextBudget:
         rounds = _rounds(messages)
         # The newest tool results are what the model is working on, also after a nudge.
         newest = max((i for i, r in enumerate(rounds) if _tool_results(r)), default=0)
+        issue = next(filter(None, map(_issue_result, reversed(rounds))), None)
+        if self.steps:
+            self._write_note(messages[1])
         for r in rounds[:newest]:
             receipts = [m for m, _ in _receipts(r)]
             for m in _tool_results(r):
+                if m is issue:
+                    if len(m["content"]) > self.KEPT_ISSUE + len(CUT):
+                        m["content"] = m["content"][: self.KEPT_ISSUE] + CUT
+                        if fits():
+                            return
+                    continue
                 if len(m["content"]) > len(TRIMMED) and not any(m is x for x in receipts):
                     m["content"] = TRIMMED
                     if fits():
                         return
+        start = 2
         for r in rounds[:newest]:
-            del messages[2 : 2 + len(r)]
+            if any(m is issue for m in r):
+                start += len(r)
+                continue
+            del messages[start : start + len(r)]
             self._note_dropped(messages[1], [issue for _, issue in _receipts(r)])
             if fits():
                 return
@@ -535,10 +620,18 @@ class ContextBudget:
         """Say in the task message that rounds are gone and which issues already have a brief, or
         the model would brief them again. Not a message of its own: some models insist on
         alternating user and assistant messages."""
+        self._briefed += briefed
+        self._write_note(task)
+
+    def _write_note(self, task: dict) -> None:
         if self._task is None:
             self._task = task["content"]
-        self._briefed += briefed
         note = "Earlier steps were removed to fit the context limit."
+        if self.steps and self.steps.counts:
+            note += (
+                " You already did these, oldest first. Continue from here, don't start over:\n"
+                f"{self.steps}\n"
+            )
         if self._briefed:
             note += f" Briefs already submitted (don't redo them): {', '.join(self._briefed)}."
         task["content"] = f"{self._task}\n\n[{note}]"
@@ -558,6 +651,7 @@ _BAD_CALL = re.compile(
     re.I,
 )
 MAX_BAD_CALLS = 3  # per run
+WRAP_UP_AT = (6, 3)  # turns left when the model is told to finish
 MAX_STALLS = 2  # replies in a row without a tool call or a finished answer
 
 
@@ -592,12 +686,27 @@ def run_loop(
             # its hidden reasoning counts against max_tokens; keep it short
             extra["reasoning_effort"] = "low"
         log(f"📏 small context limit ({budget.tokens:,} tokens): older tool results get trimmed")
+    steps = Steps()
+    if budget:
+        budget.steps = steps
     final_text = ""
     stalls = bad_calls = 0
     simplified = bool(budget)
     for turn in range(max_iterations):
         if turn and should_stop and should_stop():
             return final_text, STOPPED
+        left = max_iterations - turn
+        if left in WRAP_UP_AT and turn >= max(WRAP_UP_AT) and "submit_brief" in by_name:
+            log(f"⏳ {left} steps left; asking the model to finish")
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"Only {left} steps are left. Don't search for more issues. If the "
+                    "issue you checked holds up, call submit_brief now, using only what you read, "
+                    "and list what you couldn't confirm in open_questions. If it doesn't hold up, "
+                    "say why in two sentences instead.",
+                }
+            )
         if budget:
             budget.fit(messages, schemas)
         data = None
@@ -627,6 +736,7 @@ def run_loop(
                 if _TOO_LARGE.search(e.detail):
                     # Our estimate was off for this tokenizer; squeeze harder and resend.
                     budget = budget or ContextBudget(_tokens_from_error(e.detail) or 8000)
+                    budget.steps = steps
                     budget.shrink(budget._size(messages, schemas))
                     extra["max_tokens"] = budget.output_tokens
                     log("📏 request too large for the model's limit; trimming more and retrying")
@@ -640,6 +750,9 @@ def run_loop(
         if data is None:
             continue
         usage.add_openai(data.get("usage") or {})
+        if budget:
+            sent = budget._size(messages, schemas)
+            budget.learn(sent, (data.get("usage") or {}).get("prompt_tokens"))
         choice = data["choices"][0]
         msg = choice.get("message") or {}
         calls = msg.get("tool_calls") or []
@@ -675,6 +788,7 @@ def run_loop(
         for call in calls:
             fn = call.get("function") or {}
             result = _call_tool(by_name, fn.get("name", ""), fn.get("arguments"))
+            result = steps.add(fn.get("name", ""), fn.get("arguments"), result)
             if budget:
                 result = budget.cap_result(result)
             messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})
