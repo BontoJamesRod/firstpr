@@ -155,7 +155,8 @@ the prompt the model sees.** Edit docstrings with the same care as the system pr
 | GitHub has a brief outage mid-run | Connection errors and 502/503/504 are retried twice (1 s, 2 s); a rate limit that lifts within 65 s is waited for, a longer one is explained | `GitHubClient._request` |
 | Public web demo runs up a bill | Per-run cost cap, daily budget (running jobs count at their cap, crashed jobs count what they spent), runs per visitor and one at a time, concurrency limit, a time limit per run, runs stopped 90 s after their page closes | `web.py`, [v2 design](design/v2-web-app.md) |
 | Model output or issue text injects HTML into the page | Rendered with `textContent` only; CSP `default-src 'self'`; issue links only to github.com | `static/app.js`, `web.py` |
-| Brief cites files that don't exist (hallucinated or mistyped paths) | Each `relevant_files` path must exist in the clone or be marked `(new)`; otherwise `submit_brief` returns a `ToolError` and the model fixes it | `missing_paths` in `agent.py` |
+| Brief cites files that don't exist (hallucinated or mistyped paths) | Each path in `files_to_change` and `files_to_read` must exist in the clone or be marked `(new)`; otherwise `submit_brief` returns a `ToolError` and the model fixes it | `missing_paths` in `agent.py` |
+| Brief lists files a beginner doesn't need to touch | A file to change that no suggested step mentions is sent back once: add the step, or move it to `files_to_read`. If the run ends first, the brief is saved as it was | `files_without_step`, `_save_held_back` in `agent.py` |
 | Brief links a made-up or wrong issue, or repeats one | `issue_url` must be a github.com issue in the brief's repo; one brief per issue per run | `submit_brief` |
 | Brief sends a beginner to work that's already done (fix merged, issue left open) | GitHub is asked for merged PRs that reference the issue; the brief must name each one and say what's left, or it's rejected. Off in eval mode, where it would leak the fix | `merged_prs_not_mentioned` in `agent.py` |
 | A free model's small token limit (Groq: 8,000/min) makes requests fail | Older tool results become a note, then whole old steps are dropped (submitted briefs stay listed), then the newest results share what's left; a "too large" error trims harder and retries | `ContextBudget` in `providers.py` |
@@ -189,7 +190,8 @@ Brief
 ├── difficulty            1–5 (clamped)
 ├── fit_reason            why it suits the developer
 ├── summary               what's broken and where
-├── relevant_files[]      files the agent actually opened
+├── files_to_change[]     what the fix has to edit; each needs a step below
+├── files_to_read[]       worth opening first, nothing to edit there
 ├── setup_steps[]         from the project's own docs
 ├── suggested_approach[]  hint-level, not a full patch
 └── open_questions[]      anything unverified

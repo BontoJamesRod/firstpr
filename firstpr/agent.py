@@ -79,8 +79,10 @@ UI text, function names) and `search_code` for them.
 module) and search for its name across the repo: features are usually wired up in more places \
 than their own file (registries, metadata or config files, `__init__` exports, CLI parsers, \
 routes). Those wiring files usually change too.
-- List the files the change must edit, most likely first. A file that is only related \
-background goes in the summary, not in relevant_files."""
+- `files_to_change` holds only the files the fix can't do without, most likely first, and \
+`suggested_approach` says what changes in each. Everything you only read goes in \
+`files_to_read`: the example to copy from, a base class, the function being called. So does a \
+file you'd touch only for an optional extra or for a second way to fix it."""
 
 SYSTEM_PROMPT = (
     """\
@@ -151,10 +153,11 @@ class Brief:
     difficulty: int
     fit_reason: str
     summary: str
-    relevant_files: list[str]
+    files_to_change: list[str]
     setup_steps: list[str]
     suggested_approach: list[str]
     open_questions: list[str] = field(default_factory=list)
+    files_to_read: list[str] = field(default_factory=list)  # worth opening, nothing to edit
     verification: str = "read_only"  # one of VERIFICATION_LEVELS
     evidence: str = ""  # commands run in the sandbox + key output
 
@@ -163,6 +166,9 @@ class Brief:
             if not items:
                 return "_none_"
             return "\n".join(f"{i}. {x}" if numbered else f"- {x}" for i, x in enumerate(items, 1))
+
+        def files(paths: list[str]) -> str:
+            return bullets([f"`{p}`" for p in paths])
 
         evidence = (
             f"## Evidence\n```text\n{self.evidence.strip()}\n```\n\n"
@@ -177,8 +183,9 @@ class Brief:
             f"{VERIFICATION_LEVELS.get(self.verification, self.verification)}\n\n"
             f"## Why it fits you\n{self.fit_reason}\n\n"
             f"## What's going on\n{self.summary}\n\n"
-            f"## Files to look at\n{bullets([f'`{p}`' for p in self.relevant_files])}\n\n"
-            f"## Get it running\n{bullets(self.setup_steps, numbered=True)}\n\n"
+            f"## Files to change\n{files(self.files_to_change)}\n\n"
+            + (f"## Read first\n{files(self.files_to_read)}\n\n" if self.files_to_read else "")
+            + f"## Get it running\n{bullets(self.setup_steps, numbered=True)}\n\n"
             f"## Suggested approach\n{bullets(self.suggested_approach, numbered=True)}\n\n"
             + evidence
             + f"## Open questions\n{bullets(self.open_questions)}\n"
@@ -191,7 +198,7 @@ _NEW_FILE = re.compile(r"(?<!/)\(new\)(?=$|[\s`'\":,;.])", re.I)
 
 
 def _bare_path(entry: str) -> str:
-    """`./src/a.py:12` -> `src/a.py`: a relevant_files entry without quotes or line numbers."""
+    """`./src/a.py:12` -> `src/a.py`: a file entry without quotes or line numbers."""
     p = entry.strip().strip("`'\"").strip().replace("\\", "/")
     p = re.sub(r"(:\d+(-\d+)?)+$", "", p)
     return re.sub(r"^\./", "", p).strip("/")
@@ -277,8 +284,8 @@ def _clone_name(ws: Workspace, repo: str) -> str | None:
 
 
 def missing_paths(ws: Workspace, repo: str, files: list[str]) -> list[str]:
-    """Entries of relevant_files that don't exist in the clone and aren't marked (new), or that
-    point outside it.
+    """Entries of a brief's file lists that don't exist in the clone and aren't marked (new), or
+    that point outside it.
 
     Returns [] when the repo isn't cloned (nothing to check against).
     """
@@ -309,6 +316,32 @@ def missing_paths(ws: Workspace, repo: str, files: list[str]) -> list[str]:
         return any(found(_bare_path(path[:end]), Path.is_file) for end in ends)
 
     return [entry for entry in files if not ok(entry)]
+
+
+MAX_TO_READ = 5  # a beginner won't open more; agents list the most useful ones first
+
+# File names that say nothing without their folder.
+_GENERIC_NAMES = {"__init__", "index", "init", "lib", "main", "mod", "page", "layout", "route"}
+
+
+def files_without_step(files_to_change: list[str], suggested_approach: list[str]) -> list[str]:
+    """Files to change that no suggested step mentions: usually ones the agent only read.
+
+    Lenient on purpose: the file name with or without its extension will do, or for names that
+    every folder has (`index.ts`, `__init__.py`) the folder's name.
+    """
+    text = " ".join(suggested_approach).lower()
+
+    def mentioned(entry: str) -> bool:
+        new = _NEW_FILE.search(entry)
+        path = _bare_path(entry[: new.start()] if new else entry).lower()
+        folder, _, name = path.rpartition("/")
+        name = name if new else re.split(r"[\s(:]", name)[0]  # "a.py (the parser)"
+        stem = name.lstrip(".").split(".")[0]
+        words = {name, folder.rpartition("/")[2] if stem in _GENERIC_NAMES else stem} - {""}
+        return any(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in words)
+
+    return [entry for entry in files_to_change if not mentioned(entry)]
 
 
 def merged_prs_not_mentioned(gh: GitHubClient, issue_id: str, text: str) -> list:
@@ -389,6 +422,7 @@ def make_tools(
     memory: Memory | None = None,
     check_fixed: bool = True,
     reject_duplicates: bool = True,
+    held_back: dict[str, Callable[[], str]] | None = None,
 ):
     """Build the agent's tools. They share the GitHub client, workspace and brief list.
 
@@ -404,7 +438,12 @@ def make_tools(
     `on_brief` runs after each submitted brief (e.g. to write it to disk); a string it
     returns is appended to the tool result so the model knows where the brief went.
     `run_command` is only offered when a `sandbox` is given (i.e. Docker is running).
+
+    `held_back` collects briefs that were sent back only to be made clearer, by issue. Whoever
+    runs the loop saves what's left in it at the end (`_save_held_back`).
     """
+
+    held_back = {} if held_back is None else held_back
 
     def guard(fn):
         # Turn expected failures into ToolError so Claude sees a clean message and can recover.
@@ -531,7 +570,8 @@ def make_tools(
         difficulty: int,
         fit_reason: str,
         summary: str,
-        relevant_files: list[str],
+        files_to_change: list[str],
+        files_to_read: list[str],
         setup_steps: list[str],
         suggested_approach: list[str],
         open_questions: list[str],
@@ -547,9 +587,12 @@ def make_tools(
             difficulty: 1 (trivial) to 5 (hard for a newcomer).
             fit_reason: One or two sentences on why this suits the developer's profile.
             summary: Plain-language explanation of the problem and where it lives in the code.
-            relevant_files: Repo-relative paths you actually opened that a contributor should
-                start with. Each must exist in the clone; for a file the fix must create, add
-                " (new)" after the path.
+            files_to_change: Repo-relative paths of the files the fix has to edit, most likely
+                first. Each must exist in the clone and have a step in suggested_approach that
+                says what to change in it; for a file the fix must create, add " (new)" after the
+                path.
+            files_to_read: Repo-relative paths worth opening first that need no change: the
+                example to copy from, a base class, the function being called. May be empty.
             setup_steps: Commands/steps to install, run, and test the project, from its docs.
             suggested_approach: Ordered steps for a fix. Stay at the level of a hint, not a
                 full patch.
@@ -584,10 +627,10 @@ def make_tools(
             (issue_id_from_url(b.issue_url) or "").lower() == issue_id.lower() for b in briefs
         ):
             raise ToolError(f"{issue_id} already has a brief in this run; pick another issue")
-        missing = missing_paths(ws, repo, relevant_files)
+        missing = missing_paths(ws, repo, [*files_to_change, *files_to_read])
         if missing:
             raise ToolError(
-                "these relevant_files don't exist in the clone: "
+                "these files don't exist in the clone: "
                 + ", ".join(missing)
                 + ". Fix the paths (relative to the repo root; check with list_files or "
                 "search_code), drop files you didn't "
@@ -609,34 +652,51 @@ def make_tools(
                     "issue, or, if work really remains (e.g. an umbrella issue with an unclaimed "
                     "part), name each PR in the summary and say what is still left."
                 )
-        brief = Brief(
-            repo=repo,
-            issue_url=issue_url,
-            title=title,
-            difficulty=max(1, min(int(difficulty), 5)),
-            fit_reason=fit_reason,
-            summary=summary,
-            relevant_files=relevant_files,
-            setup_steps=setup_steps,
-            suggested_approach=suggested_approach,
-            open_questions=[
-                *open_questions,
-                *risky_step_warnings(setup_steps, suggested_approach),
-            ],
-            verification=verification,
-            evidence=evidence,
-        )
-        briefs.append(brief)
-        log(f"✅ brief: {repo} — {title}")
-        where = on_brief(brief) if on_brief else None
-        if memory:
-            with contextlib.suppress(OSError, ValueError):  # memory must never fail a brief
-                memory.record(issue_id, "briefed", where)
-        if where:
-            # MCP server: one process serves many requests, so a running count would carry
-            # over between runs and mislead. Just say where it went.
-            return f"Brief saved. Written to {where}"
-        return f"Brief #{len(briefs)} saved."
+
+        def save() -> str:
+            brief = Brief(
+                repo=repo,
+                issue_url=issue_url,
+                title=title,
+                difficulty=max(1, min(int(difficulty), 5)),
+                fit_reason=fit_reason,
+                summary=summary,
+                files_to_change=files_to_change,
+                files_to_read=[f for f in files_to_read if f not in files_to_change][:MAX_TO_READ],
+                setup_steps=setup_steps,
+                suggested_approach=suggested_approach,
+                open_questions=[
+                    *open_questions,
+                    *risky_step_warnings(setup_steps, suggested_approach),
+                ],
+                verification=verification,
+                evidence=evidence,
+            )
+            briefs.append(brief)
+            log(f"✅ brief: {repo} — {title}")
+            where = on_brief(brief) if on_brief else None
+            if memory:
+                with contextlib.suppress(OSError, ValueError):  # memory must never fail a brief
+                    memory.record(issue_id, "briefed", where)
+            if where:
+                # MCP server: one process serves many requests, so a running count would carry
+                # over between runs and mislead. Just say where it went.
+                return f"Brief saved. Written to {where}"
+            return f"Brief #{len(briefs)} saved."
+
+        # Last, and asked once per brief: a second refusal could trap a weak model in a loop.
+        unexplained = files_without_step(files_to_change, suggested_approach)
+        if unexplained and issue_id not in held_back:
+            held_back[issue_id] = save
+            raise ToolError(
+                "no step in suggested_approach says what to change in: "
+                + ", ".join(unexplained)
+                + ". If the fix has to edit a file, add a step that names it and says what "
+                "changes. If it's only worth reading, move it to files_to_read. Then call "
+                "submit_brief again."
+            )
+        held_back.pop(issue_id, None)
+        return save()
 
     @beta_tool
     def run_command(repo: str, command: str, timeout_s: int = 120, network: bool = False) -> str:
@@ -730,11 +790,12 @@ def run_agent(
         on_brief=on_brief,
         sandbox=sandbox,
         memory=memory,
+        held_back=(held_back := {}),
     )
 
     if provider != "anthropic":
         return _run_openai_compatible(
-            provider, model, chat_client, task, tools, briefs, sandbox, log,
+            provider, model, chat_client, task, tools, briefs, held_back, sandbox, log,
             max_iterations, max_cost_usd, should_stop,
         )  # fmt: skip
 
@@ -787,6 +848,7 @@ def run_agent(
         e.firstpr_usage = usage
         raise
     finally:
+        _save_held_back(held_back, log)
         if sandbox:
             sandbox.close_all()
 
@@ -818,8 +880,19 @@ def _save_pending_briefs(message, tools, log: Callable[[str], None]) -> None:
                 log(f"⚠️ the last brief wasn't accepted: {e}")
 
 
+def _save_held_back(held_back: dict[str, Callable[[], str]], log: Callable[[str], None]) -> None:
+    """Save the briefs that were sent back for a clearer step and never came again: the run was
+    stopped, hit a limit or failed first. They passed every other check."""
+    while held_back:
+        _, save = held_back.popitem()
+        try:
+            save()
+        except Exception as e:
+            log(f"⚠️ a brief couldn't be saved: {e}")
+
+
 def _run_openai_compatible(
-    provider, model, chat_client, task, tools, briefs, sandbox, log,
+    provider, model, chat_client, task, tools, briefs, held_back, sandbox, log,
     max_iterations, max_cost_usd, should_stop,
 ):  # fmt: skip
     from . import providers
@@ -847,6 +920,7 @@ def _run_openai_compatible(
         e.firstpr_usage = usage
         raise
     finally:
+        _save_held_back(held_back, log)
         if sandbox:
             sandbox.close_all()
     summary = text + (f"\n({stopped})" if stopped else "")

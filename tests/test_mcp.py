@@ -27,9 +27,10 @@ BRIEF = {
     "difficulty": 2,
     "fit_reason": "f",
     "summary": "s",
-    "relevant_files": ["app.py"],
+    "files_to_change": ["app.py"],
+    "files_to_read": [],
     "setup_steps": ["pip install -e ."],
-    "suggested_approach": ["edit greet"],
+    "suggested_approach": ["edit greet in app.py"],
     "open_questions": [],
 }
 

@@ -193,8 +193,8 @@ briefs/20261128-101500/
 └── briefs.json                                                     ← same data, for code
 ```
 
-Each brief has these sections: **Why it fits you · What's going on · Files to look at ·
-Get it running · Suggested approach · Open questions**.
+Each brief has these sections: **Why it fits you · What's going on · Files to change ·
+Read first · Get it running · Suggested approach · Open questions**.
 
 Cloned repos stay in `~/.firstpr/workspaces/` (on Windows `C:\Users\<you>\.firstpr\workspaces`), so a second run doesn't download them again. Delete the
 folder whenever you like.
@@ -281,6 +281,7 @@ a file the real fix changed? Method and limits: [design/v3-evals.md](design/v3-e
 firstpr eval run --dataset evals/dataset-hard.jsonl --limit 5   # agents brief 5 issues via Claude Code
 firstpr eval run --resume evals/runs/<run> --jobs 4             # the rest, four at a time
 firstpr eval score evals/runs/<run>                             # re-score a run; writes results.md
+firstpr eval compare evals/runs/<before> evals/runs/<after>     # did a change help? same issues, paired
 firstpr eval check                                              # are the stored answers still right?
 firstpr eval build --limit 20 --out my-set.jsonl                # collect a new set of fixed issues
 ```

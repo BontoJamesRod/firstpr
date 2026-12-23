@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import statistics
 import subprocess
@@ -575,7 +576,7 @@ Issue text:
 
 The repository is pinned to the commit the issue was reported against: call `clone_repo` with \
 "{repo}". Then use `list_files`, `search_code` and `read_file` to find the code that would have to \
-change to resolve the issue, and call `submit_brief` exactly once. In `relevant_files`, list the \
+change to resolve the issue, and call `submit_brief` exactly once. In `files_to_change`, list the \
 source files a contributor would most likely edit, most likely first (at most 5, repo-relative \
 paths, no line numbers). Don't list test or doc files unless the fix is only in them. Searching \
 for other issues and reading the issue thread are not available in this evaluation.
@@ -915,8 +916,12 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
             "gold": sorted(gold),
             "gold_in_issue": named,
         }
-    predicted = [normalize_path(f) for f in brief.get("relevant_files", [])]
+    # Briefs from before the two lists have `relevant_files`, which held both kinds.
+    predicted = [
+        normalize_path(f) for f in brief.get("files_to_change", brief.get("relevant_files", []))
+    ]
     predicted = list(dict.fromkeys(p for p in predicted if p))
+    only_read = gold & {normalize_path(f) for f in brief.get("files_to_read", [])} - set(predicted)
     pred_set = set(predicted)
     matched = gold & pred_set
     code_pred = {p for p in pred_set if is_code_file(p)}
@@ -939,6 +944,7 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
         # same way (naming the changelog to update isn't a wrong answer).
         "code_precision": len(matched) / len(code_pred) if code_pred else 0.0,
         "predicted": predicted,
+        "gold_only_in_read": sorted(only_read),  # a miss: the brief says not to change them
         "gold": sorted(gold),
         "gold_in_issue": named,
         "verification": brief.get("verification", "read_only"),
@@ -1014,6 +1020,7 @@ def score_run(run_dir: Path) -> dict:
         "file_hit_rate": hits / n if n else 0.0,
         "file_hit_ci95": _wilson(hits, n),
         "strict_hit": sum(r.get("strict_hit", r["hit"]) for r in scored),
+        "gold_only_in_read": sum(bool(r.get("gold_only_in_read")) for r in scored),
         "new_file_folder_hits": sum(r.get("new_file_folder_hit", False) for r in scored),
         "top1_rate": sum(r.get("top1", False) for r in rows_for_means) / n if n else 0.0,
         "mean_recall": statistics.mean(r["recall"] for r in rows_for_means) if n else 0.0,
@@ -1033,6 +1040,70 @@ def score_run(run_dir: Path) -> dict:
     (run_dir / "results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     (run_dir / "results.md").write_text(render_markdown(result), encoding="utf-8")
     return result
+
+
+COMPARED = {
+    "strict_hit": "Named a file the fix changed or created",
+    "top1": "First-listed file was right",
+    "code_precision": "Precision, code files only",
+    "precision": "Precision, all files",
+    "recall": "Recall",
+}
+
+
+def compare_runs(before: dict, after: dict, ids: set[str] | None = None) -> dict:
+    """Two scored runs on the cases both finished: means, and a 95% interval for the change.
+
+    Paired: each case is compared with itself, because cases differ far more from each other than
+    one run from the next. The interval is a bootstrap over cases with a fixed seed.
+    """
+    rows = [{r["case"]: r for r in x["cases"] if not r.get("infra_error")} for x in (before, after)]
+    shared = [c for c in rows[0] if c in rows[1] and (ids is None or c in ids)]
+    pairs = [(rows[0][c], rows[1][c]) for c in shared]
+    out: dict = {"cases": len(pairs), "metrics": {}}
+    if not pairs:
+        return out
+    rng = random.Random(0)
+    picks = [rng.choices(range(len(pairs)), k=len(pairs)) for _ in range(5000)]
+    for key in COMPARED:
+        a, b = ([float(p[i].get(key, 0.0)) for p in pairs] for i in (0, 1))
+        diff = [y - x for x, y in zip(a, b, strict=True)]
+        means = sorted(statistics.fmean([diff[i] for i in pick]) for pick in picks)
+        out["metrics"][key] = {
+            "before": statistics.fmean(a),
+            "after": statistics.fmean(b),
+            "change": statistics.fmean(diff),
+            "ci95": (means[int(0.025 * len(means))], means[int(0.975 * len(means)) - 1]),
+        }
+    out["gained"] = [b["case"] for a, b in pairs if b.get("strict_hit") and not a.get("strict_hit")]
+    out["lost"] = [b["case"] for a, b in pairs if a.get("strict_hit") and not b.get("strict_hit")]
+    out["only_in_read"] = [b["case"] for _, b in pairs if b.get("gold_only_in_read")]
+    return out
+
+
+def render_comparison(c: dict) -> str:
+    if not c["cases"]:
+        return "The two runs have no finished case in common.\n"
+    lines = [
+        f"{c['cases']} issues that both runs finished:",
+        "",
+        "| Metric | Before | After | Change (95% CI) |",
+        "|---|---|---|---|",
+    ]
+    for key, label in COMPARED.items():
+        m = c["metrics"][key]
+        lo, hi = m["ci95"]
+        lines.append(
+            f"| {label} | {100 * m['before']:.1f}% | {100 * m['after']:.1f}% | "
+            f"{100 * m['change']:+.1f} points ({100 * lo:+.1f} to {100 * hi:+.1f}) |"
+        )
+    for label, ids in (
+        ("Now names a fix file", c["gained"]),
+        ("No longer names one", c["lost"]),
+        ('Fix files listed only under "read first"', c["only_in_read"]),
+    ):
+        lines += ["", f"{label}: {len(ids)}" + (f" ({', '.join(ids)})" if ids else "")]
+    return "\n".join(lines) + "\n"
 
 
 def render_markdown(result: dict) -> str:
@@ -1075,6 +1146,11 @@ def render_markdown(result: dict) -> str:
         *([f"| Not run yet | {s['not_run']} |"] if s["not_run"] else []),
         f"| Briefs submitted | {s['completed']}/{s['cases']} |",
         f"| First-listed file was right (top-1) | {pct(s['top1_rate'])} |",
+        *(
+            [f'| Fix files put only under "read first" (missed) | {n} issue(s) |']
+            if (n := s.get("gold_only_in_read"))
+            else []
+        ),
         f"| Mean recall (share of fix files named) | {pct(s['mean_recall'])} |",
         f"| Mean precision (share of named files in the fix) | {pct(s['mean_precision'])} |",
         f"| Mean precision, code files only (same rule as the fix files) | "

@@ -144,7 +144,8 @@ function renderBrief(b) {
   const body = el("div", null, "brief-body");
   body.append(block("Why it fits you", b.fit_reason));
   body.append(block("What's going on", b.summary));
-  body.append(block("Files to look at", list(b.relevant_files, "files")));
+  body.append(block("Files to change", list(b.files_to_change, "files")));
+  if (b.files_to_read && b.files_to_read.length) body.append(block("Read first", list(b.files_to_read, "files")));
   const two = el("div", null, "two");
   two.append(block("Get it running", list(b.setup_steps, "ol")));
   two.append(block("Suggested approach", list(b.suggested_approach, "ol")));

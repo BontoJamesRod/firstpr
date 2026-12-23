@@ -333,6 +333,19 @@ def cmd_eval_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval_compare(args: argparse.Namespace) -> int:
+    from .evals import compare_runs, load_dataset, render_comparison, score_run
+
+    for run in (args.before, args.after):
+        if not (Path(run) / "cases.jsonl").exists():
+            print(f"{run} isn't an eval run folder (no cases.jsonl)", file=sys.stderr)
+            return 2
+    ids = {c.id for c in load_dataset(Path(args.dataset))} if args.dataset else None
+    result = compare_runs(score_run(Path(args.before)), score_run(Path(args.after)), ids)
+    print(render_comparison(result))
+    return 0 if result["cases"] else 1
+
+
 def cmd_web(args: argparse.Namespace) -> int:
     try:
         from .web import serve
@@ -569,6 +582,11 @@ def main(argv: list[str] | None = None) -> int:
     es = evs.add_parser("score", help="(re)score a run folder")
     es.add_argument("run")
     es.set_defaults(func=cmd_eval_score)
+    ec = evs.add_parser("compare", help="did a change help? two runs, on the issues they share")
+    ec.add_argument("before", help="run folder")
+    ec.add_argument("after", help="run folder")
+    ec.add_argument("--dataset", help="compare only the issues in this file")
+    ec.set_defaults(func=cmd_eval_compare)
 
     me = sub.add_parser("memory", help="issues FirstPR has handled (skipped in future searches)")
     mes = me.add_subparsers(dest="memory_command", required=True)

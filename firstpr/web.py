@@ -531,7 +531,12 @@ def create_app(settings: Settings | None = None, run_fn: Callable = run_agent) -
 
     @app.get("/app.js")
     def app_js():
-        return FileResponse(STATIC / "app.js", media_type="text/javascript")
+        # Checked on every visit: an old script can't draw the briefs of a newer server.
+        return FileResponse(
+            STATIC / "app.js",
+            media_type="text/javascript",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.get("/api/status")
     def status():

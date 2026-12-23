@@ -18,7 +18,7 @@
 
 ## Why
 
-"Good first issue" labels go stale. Often the issue is vague, already claimed, or quietly fixed by a pull request nobody linked. Most finders just list issues; FirstPR **checks them**. It reads the thread, clones the repo, opens the code the issue is about, and only then writes a **starter brief**: what's broken, which files to open, how to run the project, and where to start.
+"Good first issue" labels go stale. Often the issue is vague, already claimed, or quietly fixed by a pull request nobody linked. Most finders just list issues; FirstPR **checks them**. It reads the thread, clones the repo, opens the code the issue is about, and only then writes a **starter brief**: what's broken, which files to change and which to read first, how to run the project, and where to start.
 
 <div align="center">
 <img src="docs/images/web-brief.jpg" alt="A FirstPR brief card for AutonomousVehicleControlBeginnersGuide#325: title, difficulty 'Trivial', a 'Bug reproduced in a sandbox' tag, then why it fits you and what's going on, with code references" width="820">

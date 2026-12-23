@@ -239,9 +239,10 @@ def test_tools_wrap_errors_and_collect_briefs(ws):
             "difficulty": 9,
             "fit_reason": "f",
             "summary": "s",
-            "relevant_files": ["src/app.py"],
+            "files_to_change": ["src/app.py"],
+            "files_to_read": [],
             "setup_steps": ["pip install -e ."],
-            "suggested_approach": ["edit greet"],
+            "suggested_approach": ["edit greet in app.py"],
             "open_questions": [],
         }
     )
@@ -399,9 +400,10 @@ def _brief_args(**kw):
         "difficulty": 2,
         "fit_reason": "f",
         "summary": "s",
-        "relevant_files": ["src/app.py"],
+        "files_to_change": ["src/app.py"],
+        "files_to_read": [],
         "setup_steps": [],
-        "suggested_approach": [],
+        "suggested_approach": ["Change greet in app.py, and test_greet"],
         "open_questions": [],
     }
     return {**base, **kw}
@@ -419,7 +421,7 @@ def _brief_args(**kw):
 def test_submit_brief_accepts_real_and_new_paths(ws, files):
     briefs = []
     tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
-    tools["submit_brief"].call(_brief_args(relevant_files=files))
+    tools["submit_brief"].call(_brief_args(files_to_change=files))
     assert len(briefs) == 1
 
 
@@ -430,7 +432,7 @@ def test_submit_brief_rejects_paths_not_in_clone(ws, files):
     briefs = []
     tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
     with pytest.raises(ToolError, match="don't exist in the clone.*\\(new\\)"):
-        tools["submit_brief"].call(_brief_args(relevant_files=files))
+        tools["submit_brief"].call(_brief_args(files_to_change=files))
     assert briefs == []
 
 
@@ -441,7 +443,8 @@ def test_submit_brief_skips_path_check_when_not_cloned(ws):
         _brief_args(
             repo="other/repo",
             issue_url="https://github.com/other/repo/issues/2",
-            relevant_files=["anything.py"],
+            files_to_change=["anything.py"],
+            suggested_approach=["Change anything.py"],
         )
     )
     assert len(briefs) == 1
@@ -487,7 +490,7 @@ def test_find_saves_briefs_even_when_the_run_crashes(monkeypatch, tmp_path, caps
                 difficulty=2,
                 fit_reason="f",
                 summary="s",
-                relevant_files=[],
+                files_to_change=[],
                 setup_steps=[],
                 suggested_approach=[],
             )
@@ -848,7 +851,7 @@ def test_paths_are_checked_whatever_the_case_of_the_repo_name(ws):
     briefs = []
     tools = {t.name: t for t in make_tools(None, ws, briefs, lambda _: None)}
     with pytest.raises(ToolError, match="don't exist in the clone"):
-        tools["submit_brief"].call(_brief_args(repo="Acme/Demo", relevant_files=["made/up.py"]))
+        tools["submit_brief"].call(_brief_args(repo="Acme/Demo", files_to_change=["made/up.py"]))
     tools["submit_brief"].call(_brief_args(repo="Acme/Demo"))
     assert len(briefs) == 1
 

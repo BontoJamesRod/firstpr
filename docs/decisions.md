@@ -38,6 +38,16 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 017: Two file lists in a brief, and a check that ties one to the steps
+**Decision:** `submit_brief` takes `files_to_change` and `files_to_read`, and sends a brief back once
+if a file to change isn't mentioned in any suggested step.
+**Why:** One list, `relevant_files`, held both kinds, so beginners couldn't tell what to edit, and 110 of
+the 266 code files in it weren't in the real fix. Asking for a shorter list had changed nothing: the
+agent needs somewhere to put a file that's useful but doesn't change.
+**Trade-off:** one more required field for small models. The check asks once, then accepts, and a
+brief that was sent back is saved anyway if the run ends first.
+See [design/files-to-change.md](design/files-to-change.md).
+
 ## 016: Evals take the answer from GitHub's closing record, and drop what's unclear
 **Decision:** A case's answer key is the one merged pull request GitHub records as closing the
 issue. No such PR, or several: no case. `firstpr eval check` re-verifies a dataset at any time.
@@ -85,7 +95,7 @@ list rather than hard-coded, since free model names change every few months.
 apply there, and briefs are likely weaker; the eval suite can measure by how much.
 
 ## 012: Check briefs against the clone before accepting them
-**Decision:** `submit_brief` verifies that every `relevant_files` path exists in the cloned repo,
+**Decision:** `submit_brief` verifies that every path in a brief's file lists exists in the cloned repo,
 that `issue_url` is a GitHub issue in the same repo, and that the issue wasn't already briefed.
 Paths for files the fix would create are allowed when marked `(new)`.
 **Why:** "Only cite files you actually opened" was a prompt rule; now it's enforced. A brief

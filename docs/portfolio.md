@@ -38,7 +38,7 @@ a checker that re-verifies every case, and rebuilt the set."
 "New developers want to contribute to open source but don't know where to start, and 'good
 first issue' labels are often stale or vague. FirstPR is an agent that searches for those
 issues, actually clones the repo and reads the code to check the issue still makes sense, and
-writes a brief: what's broken, which files to open, how to run the project, and how to approach
+writes a brief: what's broken, which files to change, how to run the project, and how to approach
 it."
 
 ## Questions you'll get, and your answers

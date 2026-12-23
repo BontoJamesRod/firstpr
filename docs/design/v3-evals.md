@@ -60,7 +60,9 @@ subscription instead of a paid API key. Per case:
 
 ## Metrics (`firstpr eval score`)
 
-Per case, comparing brief `relevant_files` with `gold_files` (paths normalized):
+Per case, comparing the brief's `files_to_change` with `gold_files` (paths normalized). A fix file
+listed only under `files_to_read` is a miss, and is counted. Briefs from before the two lists have
+`relevant_files`, which is scored the same way:
 
 | Metric | Meaning |
 |---|---|

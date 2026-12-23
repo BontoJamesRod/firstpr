@@ -232,7 +232,8 @@ def test_run_agent_on_a_free_provider_submits_a_brief(tmp_path):
         "difficulty": 2,
         "fit_reason": "small and well scoped",
         "summary": "s",
-        "relevant_files": ["x.py"],
+        "files_to_change": ["x.py"],
+        "files_to_read": [],
         "setup_steps": ["pip install -e ."],
         "suggested_approach": ["edit x.py"],
         "open_questions": [],
@@ -521,9 +522,10 @@ BRIEF = {
     "difficulty": 2,
     "fit_reason": "small",
     "summary": "s",
-    "relevant_files": ["big.py"],
+    "files_to_change": ["big.py"],
+    "files_to_read": [],
     "setup_steps": [],
-    "suggested_approach": [],
+    "suggested_approach": ["Fix compute in big.py"],
     "open_questions": [],
 }
 
@@ -626,7 +628,7 @@ def test_dropped_rounds_only_report_briefs_that_were_accepted():
     rejected = {**BRIEF, "issue_url": "https://github.com/acme/demo/issues/8"}
     messages = conversation(
         [
-            [("submit_brief", rejected, "Error: these relevant_files don't exist " + "x" * 200)],
+            [("submit_brief", rejected, "Error: these files don't exist " + "x" * 200)],
             [("submit_brief", BRIEF, "Brief #1 saved.")],
             [("read", {"path": "p" * 2000}, "x" * 3000)],
             [("read", {}, "z" * 3000)],
