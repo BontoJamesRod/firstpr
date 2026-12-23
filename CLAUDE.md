@@ -44,8 +44,8 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `submit_brief` may send a brief back once (`files_without_step`); `_save_held_back` saves it if the run
   ends first. A new "improve this" check should use the same path
 - The live site (firstpr.onrender.com) doesn't follow `main` by itself: on 2026-12-23 it still ran 0.2.0
-  from 2026-11-28. After a release someone has to deploy it in Render; check by comparing its `/app.js`
-  with `firstpr/static/app.js`, and never report a push as live
+  from 2026-11-28. Check `commit` in its `/api/status` against `main` after a push, and never report a
+  push as live before they match. If they don't, someone has to deploy it in Render
 - Coding agents' worktrees sit in `.claude/worktrees/` (ignored): check `git status` before `add -A`
 - Child `claude` processes must not inherit CLAUDE* env vars, and need absolute paths
 - Windows MAX_PATH: clone to `~/.firstpr/workspaces` and pass `-c core.longpaths=true` to git

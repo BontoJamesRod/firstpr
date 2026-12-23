@@ -7,6 +7,7 @@
   limit, the model now keeps a list of its steps and the start of the issue it's working on, is told
   when it repeats a call, and is asked to finish when 6 and 3 steps are left
 - The room for results follows the provider's real token counts, not a cautious guess
+- `/api/status` says which commit a site hosted on Render is running
 
 **Briefs: files to change, and files to read first**
 - One list used to hold both, so beginners couldn't tell what to edit. Now each brief says which

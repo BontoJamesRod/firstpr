@@ -394,3 +394,11 @@ def test_run_info_lets_a_reloaded_page_reconnect():
     assert '"duration_s"' in c.get(f"/api/runs/{run_id}/events").text
     r = c.get("/api/runs/not-a-real-run-id")
     assert r.status_code == 404 and "expired" in r.json()["detail"]
+
+
+def test_status_names_the_live_commit(monkeypatch):
+    c = TestClient(create_app(Settings()))
+    monkeypatch.delenv("RENDER_GIT_COMMIT", raising=False)
+    assert c.get("/api/status").json()["commit"] == ""
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "ffe5c5a" + "0" * 33)
+    assert c.get("/api/status").json()["commit"] == "ffe5c5a"

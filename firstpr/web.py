@@ -540,7 +540,8 @@ def create_app(settings: Settings | None = None, run_fn: Callable = run_agent) -
 
     @app.get("/api/status")
     def status():
-        return manager.status()
+        # Render sets RENDER_GIT_COMMIT: shows which version is live (the repository is public)
+        return {**manager.status(), "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:7]}
 
     @app.post("/api/runs", status_code=201)
     def create_run(req: RunRequest, request: Request):
