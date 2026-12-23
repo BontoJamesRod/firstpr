@@ -318,6 +318,49 @@ def missing_paths(ws: Workspace, repo: str, files: list[str]) -> list[str]:
     return [entry for entry in files if not ok(entry)]
 
 
+# Files that say how to install, run or test a project.
+_SETUP_DOC = re.compile(
+    r"(readme|contributing|install|building|development|developing|hacking|agents|claude)"
+    r"(\.[\w-]+)*"
+    r"|package\.json|pyproject\.toml|setup\.(py|cfg)|tox\.ini|noxfile\.py|pipfile"
+    r"|(dev-|test-)?requirements[\w.-]*\.txt|environment\.ya?ml|makefile|justfile|cargo\.toml|go\.mod"
+    r"|gemfile|composer\.json|pom\.xml|build\.gradle(\.kts)?|cmakelists\.txt|deno\.jsonc?|mix\.exs"
+    r"|dockerfile|(docker-)?compose\.ya?ml"
+)
+_SETUP_DIR = re.compile(
+    r"(^|/)\.github/workflows/[^/]+$|(^|/)docs?/.*(contribut|install|setup|develop)"
+)
+SETUP_NOT_CHECKED = (
+    "Setup steps may be wrong: the project's README and setup files weren't opened before writing "
+    "them. Follow the project's own instructions first."
+)
+
+
+def is_setup_doc(path: str) -> bool:
+    path = path.replace("\\", "/").lower()
+    return bool(_SETUP_DOC.fullmatch(path.rpartition("/")[2]) or _SETUP_DIR.search(path))
+
+
+def setup_docs(ws: Workspace | None, repo: str) -> list[str]:
+    """Up to four files in the clone's top folder that say how to set the project up, the README
+    and contributing guide first. [] when the repo isn't cloned."""
+    if ws is None:
+        return []
+    try:
+        clone = _clone_name(ws, repo)
+        if clone is None:
+            return []
+        names = [
+            p.name
+            for p in ws._safe_path(clone, "").iterdir()
+            if is_setup_doc(p.name) and p.is_file() and not p.is_symlink()
+        ]
+    except (WorkspaceError, OSError):
+        return []
+    first = ("readme", "contributing")
+    return sorted(names, key=lambda n: (not n.lower().startswith(first), n.lower()))[:4]
+
+
 MAX_TO_READ = 5  # a beginner won't open more; agents list the most useful ones first
 
 # File names that say nothing without their folder.
@@ -444,6 +487,7 @@ def make_tools(
     """
 
     held_back = {} if held_back is None else held_back
+    setup_read: set[str] = set()  # repos (lowercase) whose setup docs were opened
 
     def guard(fn):
         # Turn expected failures into ToolError so Claude sees a clean message and can recover.
@@ -549,7 +593,10 @@ def make_tools(
             end_line: Last line to read; 0 means end of file.
         """
         log(f"📄 read: {repo}/{path}")
-        return guard(lambda: ws.read_file(repo, path, start_line, end_line or None))
+        text = guard(lambda: ws.read_file(repo, path, start_line, end_line or None))
+        if is_setup_doc(path):
+            setup_read.add(repo.lower())
+        return text
 
     @beta_tool
     def search_code(repo: str, pattern: str) -> str:
@@ -653,6 +700,10 @@ def make_tools(
                     "part), name each PR in the summary and say what is still left."
                 )
 
+        # Live runs on a free model guessed `npm install` for a project without a package.json.
+        docs = setup_docs(ws, repo) if setup_steps and verification == "read_only" else []
+        unread = docs if repo.lower() not in setup_read else []
+
         def save() -> str:
             brief = Brief(
                 repo=repo,
@@ -668,6 +719,7 @@ def make_tools(
                 open_questions=[
                     *open_questions,
                     *risky_step_warnings(setup_steps, suggested_approach),
+                    *([SETUP_NOT_CHECKED] if unread else []),
                 ],
                 verification=verification,
                 evidence=evidence,
@@ -685,16 +737,22 @@ def make_tools(
             return f"Brief #{len(briefs)} saved."
 
         # Last, and asked once per brief: a second refusal could trap a weak model in a loop.
-        unexplained = files_without_step(files_to_change, suggested_approach)
-        if unexplained and issue_id not in held_back:
-            held_back[issue_id] = save
-            raise ToolError(
+        problems = []
+        if unexplained := files_without_step(files_to_change, suggested_approach):
+            problems.append(
                 "no step in suggested_approach says what to change in: "
                 + ", ".join(unexplained)
                 + ". If the fix has to edit a file, add a step that names it and says what "
-                "changes. If it's only worth reading, move it to files_to_read. Then call "
-                "submit_brief again."
+                "changes. If it's only worth reading, move it to files_to_read."
             )
+        if unread:
+            problems.append(
+                "setup_steps were written without opening the project's setup docs. Read one with "
+                f"read_file ({', '.join(unread)}) and use the commands it gives."
+            )
+        if problems and issue_id not in held_back:
+            held_back[issue_id] = save
+            raise ToolError(" Also, ".join(problems) + " Then call submit_brief again.")
         held_back.pop(issue_id, None)
         return save()
 

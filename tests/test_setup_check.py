@@ -1,0 +1,117 @@
+"""Setup steps must come from the project's docs, not from habit."""
+
+import pytest
+from anthropic.lib.tools import ToolError
+
+from firstpr.agent import SETUP_NOT_CHECKED, _save_held_back, is_setup_doc, make_tools
+from firstpr.workspace import Workspace
+
+
+@pytest.fixture
+def ws(tmp_path):
+    clone = tmp_path / "acme__demo"
+    (clone / ".git").mkdir(parents=True)
+    (clone / "src").mkdir()
+    for name in ("pyproject.toml", "README.md", "src/app.py", "LICENSE"):
+        (clone / name).write_text("uv sync --group dev\n", encoding="utf-8")
+    return Workspace(tmp_path)
+
+
+def session(ws, **kw):
+    briefs, held = [], {}
+    made = make_tools(None, ws, briefs, lambda _: None, held_back=held)
+    tools = {t.name: t for t in made}
+    args = {
+        "repo": "acme/demo",
+        "issue_url": "https://github.com/acme/demo/issues/1",
+        "title": "t",
+        "difficulty": 1,
+        "fit_reason": "f",
+        "summary": "s",
+        "files_to_change": ["src/app.py"],
+        "files_to_read": [],
+        "setup_steps": ["npm install"],
+        "suggested_approach": ["In app.py, handle the empty name"],
+        "open_questions": [],
+        **kw,
+    }
+    return (
+        briefs,
+        held,
+        lambda path, repo="acme/demo": tools["read_file"].call({"repo": repo, "path": path}),
+        lambda **more: tools["submit_brief"].call({**args, **more}),
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "yes"),
+    [
+        ("README.md", True),
+        ("readme", True),
+        ("README.zh-CN.md", True),
+        ("apps/api/package.json", True),
+        ("requirements-dev.txt", True),
+        ("docs/en/contributing.md", True),
+        (".github/workflows/ci.yml", True),
+        ("Makefile", True),
+        ("src/app.py", False),
+        ("src/installer.py", False),
+        ("src/setup/index.ts", False),
+        ("LICENSE", False),
+    ],
+)
+def test_is_setup_doc(path, yes):
+    assert is_setup_doc(path) is yes
+
+
+def test_guessed_setup_steps_are_sent_back_and_fixed(ws):
+    briefs, _, read, submit = session(ws)
+    read("src/app.py")
+    with pytest.raises(ToolError, match=r"read_file \(README\.md, pyproject\.toml\)"):
+        submit()
+    assert briefs == []
+    read("README.md", repo="Acme/Demo" if (ws.root / "Acme__Demo").exists() else "acme/demo")
+    submit(setup_steps=["uv sync --group dev"])
+    assert briefs[0].setup_steps == ["uv sync --group dev"] and briefs[0].open_questions == []
+
+
+def test_a_model_that_ignores_it_is_not_stuck_but_the_brief_says_so(ws):
+    briefs, _, _, submit = session(ws)
+    with pytest.raises(ToolError):
+        submit()
+    submit()
+    assert briefs[0].open_questions == [SETUP_NOT_CHECKED]
+
+
+def test_one_send_back_covers_both_problems(ws):
+    briefs, _, _, submit = session(ws, suggested_approach=["Look into it"])
+    with pytest.raises(ToolError, match=r"src/app\.py.* Also, setup_steps"):
+        submit()
+    submit()
+    assert len(briefs) == 1
+
+
+def test_a_failed_read_does_not_count(ws):
+    _, _, read, submit = session(ws)
+    with pytest.raises(ToolError):
+        read("CONTRIBUTING.md")
+    with pytest.raises(ToolError, match="setup docs"):
+        submit()
+
+
+def test_no_check_without_steps_docs_or_need(ws):
+    briefs, _, read, submit = session(ws)
+    submit(setup_steps=[])
+    for name in ("README.md", "pyproject.toml"):
+        (ws.root / "acme__demo" / name).unlink()
+    submit(issue_url="https://github.com/acme/demo/issues/2")  # nothing to read
+    assert [b.open_questions for b in briefs] == [[], []]
+
+
+def test_a_brief_saved_when_the_run_ends_keeps_the_warning(ws):
+    briefs, held, read, submit = session(ws)
+    with pytest.raises(ToolError):
+        submit()
+    read("README.md")  # read, but the run ended before the steps were rewritten
+    _save_held_back(held, lambda _: None)
+    assert briefs[0].open_questions == [SETUP_NOT_CHECKED]

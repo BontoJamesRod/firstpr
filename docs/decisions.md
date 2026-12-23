@@ -38,6 +38,15 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 019: Check that setup docs were opened, not that the commands are right
+**Decision:** `submit_brief` sends a brief back once when it has setup steps but no README or setup
+file of that project was read. The second time it is accepted, with a warning in the brief.
+**Why:** Both live test searches on the free model invented setup commands, although the prompt says
+to read the docs. Whether a file was opened is a fact we can check; whether a command works isn't,
+without running it.
+**Trade-off:** Opening a README doesn't guarantee good steps. Commands found with `search_code` don't
+count as reading, so a careful brief can be sent back needlessly, once.
+
 ## 018: Under a small context limit, remember the steps, not only the newest results
 **Decision:** When old results are trimmed, the task message lists the calls made so far, and the
 start of the last issue read stays. Repeated calls are pointed out, not blocked.
