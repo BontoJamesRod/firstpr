@@ -57,7 +57,9 @@ def test_files_without_step(path, step, explained):
 def test_a_file_without_a_step_is_sent_back_once():
     briefs = []
     send = submit(briefs, files_to_change=["src/app.py", "src/base.py"])
-    with pytest.raises(ToolError, match=r"what to change in: src/base\.py\. .*files_to_read"):
+    with pytest.raises(
+        ToolError, match=r"what to change in: src/base\.py\. Add a step.*files_to_read"
+    ):
         send()
     assert briefs == []
     send(files_to_change=["src/app.py"], files_to_read=["src/base.py"])

@@ -79,10 +79,11 @@ UI text, function names) and `search_code` for them.
 module) and search for its name across the repo: features are usually wired up in more places \
 than their own file (registries, metadata or config files, `__init__` exports, CLI parsers, \
 routes). Those wiring files usually change too.
-- `files_to_change` holds only the files the fix can't do without, most likely first, and \
-`suggested_approach` says what changes in each. Everything you only read goes in \
-`files_to_read`: the example to copy from, a base class, the function being called. So does a \
-file you'd touch only for an optional extra or for a second way to fix it."""
+- `files_to_change` holds every file you expect the fix to edit, most likely first: where the \
+problem is, other places with the same problem, and the types, exports or lists that have to know \
+about it. `suggested_approach` says what changes in each.
+- `files_to_read` is only for files that stay as they are: the example to copy from, a base \
+class, the function being called. If you aren't sure, the file belongs in `files_to_change`."""
 
 SYSTEM_PROMPT = (
     """\
@@ -587,11 +588,11 @@ def make_tools(
             difficulty: 1 (trivial) to 5 (hard for a newcomer).
             fit_reason: One or two sentences on why this suits the developer's profile.
             summary: Plain-language explanation of the problem and where it lives in the code.
-            files_to_change: Repo-relative paths of the files the fix has to edit, most likely
-                first. Each must exist in the clone and have a step in suggested_approach that
+            files_to_change: Repo-relative paths of the files you expect the fix to edit, most
+                likely first. Each must exist in the clone and have a step in suggested_approach that
                 says what to change in it; for a file the fix must create, add " (new)" after the
                 path.
-            files_to_read: Repo-relative paths worth opening first that need no change: the
+            files_to_read: Repo-relative paths worth opening first that stay as they are: the
                 example to copy from, a base class, the function being called. May be empty.
             setup_steps: Commands/steps to install, run, and test the project, from its docs.
             suggested_approach: Ordered steps for a fix. Stay at the level of a hint, not a
@@ -691,9 +692,8 @@ def make_tools(
             raise ToolError(
                 "no step in suggested_approach says what to change in: "
                 + ", ".join(unexplained)
-                + ". If the fix has to edit a file, add a step that names it and says what "
-                "changes. If it's only worth reading, move it to files_to_read. Then call "
-                "submit_brief again."
+                + ". Add a step that names the file and says what changes in it. Only if it stays "
+                "as it is, move it to files_to_read instead. Then call submit_brief again."
             )
         held_back.pop(issue_id, None)
         return save()
