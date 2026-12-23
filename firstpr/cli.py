@@ -187,7 +187,7 @@ def cmd_eval_build(args: argparse.Namespace) -> int:
     return 0
 
 
-COST_PER_CASE_USD = 0.26  # Claude Code's reported cost per case in the published runs
+COST_PER_CASE_USD = 0.29  # Claude Code's reported cost per case in the published runs
 
 
 def cmd_eval_grow(args: argparse.Namespace) -> int:

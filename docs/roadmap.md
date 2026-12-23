@@ -62,7 +62,8 @@ Design: [design/v2-web-app.md](design/v2-web-app.md)
 - [x] Hard set of issues that don't name the file (`--hard`); folder credit for created files
 - [x] A/B: `CODE_SEARCH_TIPS` vs baseline on the hard set ([results](eval-results.md)); a "1-3 files" precision variant was also tried and not kept
 - [x] Grow the dataset to 100 issues (`firstpr eval grow`), every answer verified (`firstpr eval check`)
-- [x] Results linked from the README ([docs/eval-results.md](eval-results.md))
+- [x] Results on all 100 in the README ([docs/eval-results.md](eval-results.md)): 91%, 95% CI 84–95%
+- [ ] Raise precision (63% of the code files a brief names are in the fix)
 - [ ] Score briefs on more than the files: are the setup steps and the explanation right?
 
 **Done when:** the README shows real numbers, e.g. "names the right file in 72% of issues".

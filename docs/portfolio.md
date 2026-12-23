@@ -10,16 +10,24 @@ placeholders with real numbers as soon as you have them.
 > that finds beginner-friendly open-source issues, skips work others have already claimed, and
 > **verifies each issue against the real code**, reading it and running it inside a locked-down
 > Docker sandbox, before writing a contributor brief. Ships as a CLI, an MCP server, and a live web
-> app with streaming progress and per-visitor cost caps; nearly 600 tests, CI on Ubuntu and Windows.
+> app with streaming progress and per-visitor cost caps. On **100 real issues** later fixed by merged
+> PRs, none of which gave the file away, its briefs named a file the real fix changed **91% of the
+> time** (95% CI 84–95%), at about $0.29 and under a minute each. Nearly 600 tests, CI on Ubuntu
+> and Windows.
 
 **Short version (one line)**
 > FirstPR: AI agent (Claude, MCP, Docker) that finds, verifies and explains open-source issues
-> for first-time contributors, with an evaluation suite built on real merged fixes.
+> for first-time contributors; finds the right file in 91% of 100 real, already-fixed issues.
 
-**Eval line: wait for the 100-case run.** Until then, the only number that holds up is 14 of 15
-issues (95% CI 70–99%), which is too small a sample to lead with. **Don't use** the older lines
-("23 of 25", "100% on 23 issues"): some of those issues named the file, and a few answers were
-wrong. See the correction in [eval-results.md](eval-results.md).
+**Eval line (true as of 2026-12-23)**
+> Built an evaluation harness on 100 real fixed issues from 78 projects in six languages (pre-fix
+> code, no access to the fix): the agent's brief named a file the real fix changed in 91%, and its
+> first-listed file was right in 81%.
+
+**Keep these honest:** 91% is "found the right place in the code", not "solved the issue". Quote the
+interval (84–95%) if asked. On the 85 issues never used while tuning the prompt it's also 91%.
+**Don't use** the older lines ("23 of 25", "100% on 23 issues"): some of those issues named the
+file, and a few answers were wrong. See [eval-results.md](eval-results.md).
 
 **The better interview story is the correction itself:** "I had my own evaluation audited and it
 was wrong in both directions. A few issues were too easy, and two of the three misses were bad
@@ -60,8 +68,8 @@ repo or cloning first, instead of crashing the run.
 **How do you know it's any good?**
 An eval set of closed issues with the merged PR that fixed them. The agent briefs each issue on
 the commit *before* the fix, with issue search and the thread hidden so it can't look up the
-answer, and I score whether the brief named the files the fix changed. Precision on code files
-(64%) is the weak spot: it names extra files. The answer key matters as much as the agent: see the
+answer, and I score whether the brief named the files the fix changed: 91 of 100. Precision on code
+files (63%) is the weak spot: it names extra files. The answer key matters as much as the agent: see the
 correction story above.
 
 **Why not just use a bigger prompt / a hosted agent?**

@@ -19,7 +19,9 @@ each with a test that fails on the old code.
   model and prompt, resumes with them, refuses to mix setups, and never loses cases
 - `eval build` can't overwrite a dataset by accident; `eval grow` remembers rejected issues between
   runs; with `--sandbox`, the agent has no network, because it could download the fix
-- The hard set is now 100 verified issues from 78 projects in six languages
+- The hard set is now 100 verified issues from 78 projects in six languages. **Result: 91 of 100**
+  briefs named a file the fix changed (95% CI 84–95%; 94 counting a new file's folder)
+- Datasets are saved with the same line endings on Windows as everywhere else
 
 **Agent and free models**
 - A malformed tool call no longer ends the run: the model is told what was wrong and tries again

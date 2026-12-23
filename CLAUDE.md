@@ -66,5 +66,7 @@ clones the repos, reads the real code to verify each issue, and writes a starter
    each brief was "verified by running".
 2. GitHub Actions CI running pytest, plus a README badge.
 3. **v2:** web UI done (`firstpr web`); still needs a hosted deploy (Render/Fly.io + API key secret).
-4. **v3:** eval harness: verification rate, brief accuracy, cost per brief over 100+ issues.
+4. **v3:** done: 91/100 on the hard set, code precision 63%, about $0.29 a case. Next: precision, and
+   scoring setup steps and explanations. Published numbers live in README, `docs/eval-results.md`
+   and `docs/portfolio.md`: change all three together.
 5. Memory: done (per-issue skip + per-repo feedback from taken/rejected marks).

@@ -286,7 +286,7 @@ firstpr eval build --limit 20 --out my-set.jsonl                # collect a new 
 ```
 
 - `eval run` needs the Claude Code CLI logged in (step 4A). A case takes about a minute and uses
-  subscription usage (about $0.26), so start with `--limit 5`. `--resume <run folder>` continues a
+  subscription usage (about $0.29), so start with `--limit 5`. `--resume <run folder>` continues a
   stopped run with the same dataset, model and prompt.
 - `eval check` lists stored answers that are wrong or no longer qualify; `--fix` rewrites the file.
 - `eval build`, `grow` and `check` need a GitHub token: run `gh auth login` once, or set
@@ -311,7 +311,7 @@ firstpr eval grow --target 100                  # adds hard cases until there ar
 - Expect about 15 minutes from scratch: only about one closed issue in eight qualifies as "hard".
   No AI usage is spent building the set.
 - When it finishes, it prints the `eval run` command for the next step: `--resume` with your last
-  run folder runs only the new cases (about $0.26 each on a Claude subscription); a fresh run
+  run folder runs only the new cases (about $0.29 each on a Claude subscription); a fresh run
   re-scores all of them.
 
 ## Cost and time

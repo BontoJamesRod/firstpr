@@ -422,3 +422,11 @@ def test_eval_mode_sandbox_has_no_network(tmp_path):
         sandbox.run("a/b", "git fetch origin main", 60, True)
     sandbox.run("a/b", "pytest", 60, False)
     assert ran == [("a/b", "pytest", 60, False)] and sandbox.name == "inner"
+
+
+def test_datasets_have_the_same_line_endings_on_every_system(tmp_path):
+    """Built on Windows, committed from Linux: every line would show up as changed."""
+    out = tmp_path / "set.jsonl"
+    save_dataset([case(1)], out)
+    save_dataset([case(2)], out, append=True)
+    assert out.read_bytes().count(b"\n") == 2 and b"\r" not in out.read_bytes()

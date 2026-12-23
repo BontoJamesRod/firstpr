@@ -548,7 +548,7 @@ def recheck_dataset(
 
 def save_dataset(cases: list[EvalCase], path: Path, append: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a" if append else "w", encoding="utf-8") as f:
+    with path.open("a" if append else "w", encoding="utf-8", newline="\n") as f:  # also on Windows
         for c in cases:
             f.write(json.dumps(asdict(c), ensure_ascii=False) + "\n")
 

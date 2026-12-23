@@ -37,16 +37,16 @@
 
 ## Results
 
-On **15 real issues** that a merged PR later fixed, where the issue text **doesn't give away which file to change**, FirstPR saw only the issue and the pre-fix code:
+On **100 real issues** from 78 projects in six languages, each later fixed by a merged PR and none **giving away which file to change**, FirstPR saw only the issue and the pre-fix code:
 
 | Metric | Result |
 |---|---|
-| Named a file the real fix changed | **14 / 15** (15 / 15 counting a new file's folder) |
-| First-listed file was right | **13 / 15** |
-| Precision, code files | **64%** |
-| Median time per issue | 53 s |
+| Named a file the real fix changed | **91%** (95% CI 84–95%; 94% counting a new file's folder) |
+| First-listed file was right | **81%** |
+| Precision, code files | **63%** |
+| Median time per issue | 47 s |
 
-This set used to have 25 issues. A review found that 5 gave the file away and 5 had an unreliable answer key, so they're out; a run on a new, fully verified set of 100 is under way.
+The weak spot is precision: briefs often list a file or two the fix didn't need. An earlier 25-issue result was withdrawn after a review found flaws in that set; every answer in this one comes from GitHub's own record of the fix.
 
 The fix is hidden from the agent (no issue thread, no search, clone pinned to the pre-fix commit). [Full results and every miss](docs/eval-results.md) · [method](docs/design/v3-evals.md)
 
