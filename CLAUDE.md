@@ -43,6 +43,9 @@ clones the repos, reads the real code to verify each issue, and writes a starter
   changes have failed twice; giving the agent somewhere to put things worked
 - `submit_brief` may send a brief back once (`files_without_step`); `_save_held_back` saves it if the run
   ends first. A new "improve this" check should use the same path
+- The live site (firstpr.onrender.com) doesn't follow `main` by itself: on 2026-12-23 it still ran 0.2.0
+  from 2026-11-28. After a release someone has to deploy it in Render; check by comparing its `/app.js`
+  with `firstpr/static/app.js`, and never report a push as live
 - Coding agents' worktrees sit in `.claude/worktrees/` (ignored): check `git status` before `add -A`
 - Child `claude` processes must not inherit CLAUDE* env vars, and need absolute paths
 - Windows MAX_PATH: clone to `~/.firstpr/workspaces` and pass `-c core.longpaths=true` to git
@@ -69,7 +72,7 @@ clones the repos, reads the real code to verify each issue, and writes a starter
    the bug. No network inside the container by default, with CPU/memory/time limits. Record whether
    each brief was "verified by running".
 2. GitHub Actions CI running pytest, plus a README badge.
-3. **v2:** web UI done (`firstpr web`); still needs a hosted deploy (Render/Fly.io + API key secret).
+3. **v2:** web UI done (`firstpr web`), hosted on Render's free plan with a Groq key.
 4. **v3:** done: on the hard set 90/100 find a fix file (87 under `files_to_change`), code precision 79%,
    about $0.30 a case. Next: scoring setup steps and explanations. Published numbers live in README, `docs/eval-results.md`
    and `docs/portfolio.md`: change all three together.
