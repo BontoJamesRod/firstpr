@@ -5,7 +5,140 @@ before the fix** (no issue thread, no web, no shell). It wins if its brief names
 fix changed. Every clone was checked to sit exactly at the pre-fix commit. Method and limits:
 [design/v3-evals.md](design/v3-evals.md).
 
-## Headline: 100 hard issues (2026-12-23)
+## Headline: two file lists (2026-12-23)
+
+The same 100 issues, model and scoring as the run below, with briefs that separate **files to
+change** from **files to read first**. 40 of the issues were used for tuning; 60 were run once.
+
+| Metric | One list | Two lists |
+|---|---|---|
+| Named a fix file under "files to change" | 91/100 | 87/100 (95% CI 79%–92%) |
+| Named a fix file in either list | 91/100 | 90/100 (95% CI 83%–94%) |
+| Briefs with no unneeded code file | 39/100 | **74/100** |
+| Mean precision, code files | 63% | **79%** |
+| Mean precision, all files | 55% | 74% |
+| Mean recall | 85% | 79% |
+| First-listed file was right | 81% | 82% |
+| Median time per issue | 47s | 48s |
+| Total cost reported by Claude Code | $28.52 | $30.01 |
+
+**It failed one of its two conditions.** The plan, written before the runs, allowed at most 2 fewer
+hits on the 60 held-out issues, and there were 3. It was kept anyway, because those hits hadn't been
+lost: the file is in the brief, under "read first", and the old briefs had listed it without a step
+that made the real change there. That reasoning came after the result, so weigh it accordingly.
+Details: [design/files-to-change.md](design/files-to-change.md).
+
+<details>
+<summary><b>All 100 issues</b> (files to change, up to five each)</summary>
+
+📖 = the fix file is only under "read first".
+
+| Issue | Hit | Files to change | Files the fix changed |
+|---|---|---|---|
+| azukds/tubular#661 | ✅ | `tubular/aggregations.py`, `tubular/functions/aggregations.py` | `tubular/aggregations.py`, `tubular/functions/aggregations.py`, `tubular/types.py` |
+| Lightning-AI/pytorch-lightning#8542 | ✅ | `src/lightning/pytorch/callbacks/pruning.py` | `src/lightning/pytorch/callbacks/pruning.py` |
+| azukds/tubular#600 | ✅ | `tubular/dates.py`, `tubular/functions/dates.py`, `tubular/__init__.py`, `changelog.rst` | `tubular/dates.py` |
+| PyCalendar/icalendar#2136 | ✅ | `src/icalendar/prop/float.py`, `src/icalendar/prop/geo.py` | `src/icalendar/prop/float.py`, `src/icalendar/prop/geo.py` |
+| brekkylab/backlot#691 | ✅ | `backlot/routers/atlassian.py`, `backlot/errors/atlassian.py` | `backlot/errors/atlassian.py`, `backlot/routers/atlassian.py` |
+| AlphaGBM/skills#24 | ✅ (folder of new file) | `demo/split-basis-comparison.json`, `demo/readme.md`, `scripts/test_split_basis_example.py` | `demo/stock-split-basis.json` |
+| EvoScientist/EvoScientist#813 | ✅ | `evoscientist/cli/tui_interactive.py` | `evoscientist/cli/tui_interactive.py` |
+| NVIDIA/NemoClaw#2370 | ✅ | `src/lib/onboard.ts`, `src/nemoclaw.ts` | `src/lib/onboard.ts`, `src/nemoclaw.ts` |
+| OpenRailAssociation/osrd#19364 | ✅ | `front/src/styles/scss/applications/operationalstudies/_scenario.scss` | `front/src/styles/scss/applications/operationalstudies/_scenario.scss` |
+| melgarafael/DeskcommCRM#5097 | ✅ | `supabase/migrations/20261222000000_9447_modulo_conectado_rotulo_estavel.sql`, `supabase/baseline.sql`, `lib/extensions/eventos-do-modulo.ts`, `app/admin/(protected)/extensoes/page.tsx`, `app/admin/(protected)/extensoes/_lido-em.tsx` | `app/admin/(protected)/extensoes/_components/leitura-dos-eventos.tsx`, `app/admin/(protected)/extensoes/page.tsx`, `lib/extensions/eventos-do-modulo.ts`, `supabase/baseline.sql`, `supabase/migrations/20261127121209_9507_extensoes_rotulo_estavel_no_atraso.sql` |
+| melgarafael/DeskcommCRM#5096 | ✅ | `components/shell/topbar.tsx`, `components/shell/searchtrigger.tsx`, `components/shell/mobilesidebar.tsx` | `components/shell/topbar.tsx`, `components/shell/usermenu.tsx` |
+| WordPress/gutenberg#45396 | ✅ | `packages/block-library/src/post-excerpt/index.php` | `packages/block-library/src/post-excerpt/index.php` |
+| super-productivity/super-productivity#10793 | ✅ | `src/app/features/tasks/task-priority.const.ts`, `src/app/features/config/global-config.model.ts`, `src/app/features/config/priority-icon-preset-select/priority-icon-preset-select.component.ts`, `src/app/t.const.ts`, `src/assets/i18n/en.json` | `src/app/features/tasks/task-priority.const.ts` |
+| open-constructs/cdk-terrain#458 | ✅ | `packages/cdktn/src/validations/target-versions.ts`, `packages/@cdktn/commons/src/config.ts` | `packages/@cdktn/commons/src/config.ts`, `packages/cdktn/src/validations/target-versions.ts` |
+| Nano-Collective/nanocoder#2366 | ✅ | `source/wizards/templates/provider-templates.ts` | `plugins/vscode/media/chat-panel.html`, `source/wizards/templates/provider-templates.ts` |
+| d-kavinraja/openbridge#109 | ✅ | `readme.md`, `docs/troubleshooting.md`, `bin/cli.js` | `bin/cli.js` |
+| elreco/opendive#46 | ❌ | `docs/keyboard-smoke-test.md`, `contributing.md` | `scripts/bench-results.js`, `scripts/bench.js`, `scripts/smoke.js` |
+| neomjs/neo#24377 | ❌ | `test/playwright/e2e/portal/examplescatalognl.spec.mjs` | `examples/component/wrapper/openstreetmaps/maincontainer.mjs`, `examples/component/wrapper/openstreetmaps/maincontainercontroller.mjs` |
+| d-kavinraja/openbridge#104 | ✅ | `bin/cli.js` | `bin/cli.js` |
+| uber-go/nilaway#256 | ✅ | `assertion/function/assertiontree/parse_expr_producer.go` | `assertion/function/assertiontree/parse_expr_producer.go` |
+| skudra-go/ant#503 | ✅ | `query_raw.go` | `query_raw.go` |
+| atharvamhaske/gofunc#35 | ✅ | `internal/labs/catalog.json`, `web/public/labs.json`, `internal/labs/labs_test.go` | `internal/labs/catalog.json`, `web/public/labs.json` |
+| crossplane-contrib/provider-upjet-gcp#1137 | ✅ | `config/cluster/redis/config.go`, `config/namespaced/redis/config.go`, `apis/cluster/redis/v1beta2/zz_instance_terraformed.go`, `apis/namespaced/redis/v1beta1/zz_instance_terraformed.go` | `apis/cluster/redis/v1beta2/zz_instance_terraformed.go`, `apis/namespaced/redis/v1beta1/zz_instance_terraformed.go`, `config/cluster/redis/config.go`, `config/namespaced/redis/config.go` |
+| isographlabs/isograph#823 | ✅ | `crates/isograph_compiler/src/watch.rs`, `crates/isograph_compiler/src/read_files.rs` | `crates/isograph_compiler/src/read_files.rs`, `crates/isograph_compiler/src/watch.rs` |
+| dmoliveira/scikit-learn-in-rust#686 | ✅ (folder of new file) | `benchmarks/check_forest_lanes.py`, `benchmarks/test_forest_lanes.py` | `benchmarks/benchatlas_forest_lanes_replay.py` |
+| dmoliveira/scikit-learn-in-rust#592 | ✅ (folder of new file) | `benchmarks/ecg_training_replay.py`, `benchmarks/test_ecg_training_replay.py`, `docs/research/benchatlas-746357ff/readme.md` | `benchmarks/benchatlas_ecg_replay.py` |
+| maxgfr/brutifi#5 | 📖 read first | `src/main.rs`, `assets/fonts/notosanscjk.ttf`, `cargo.toml` | `src/app.rs`, `src/screens/crack.rs`, `src/screens/scan_capture.rs`, `src/theme.rs` |
+| objectionary/eo#10302 | ✅ | `eo-lowering/src/main/resources/org/eolang/lowering/rendering.xsl`, `eo-lowering/src/main/resources/org/eolang/lowering/atoms.yaml`, `eo-runtime/src/main/java/org/eolang/slice.java` | `eo-lowering/src/main/resources/org/eolang/lowering/rendering.xsl` |
+| opensearch-project/opensearch-prometheus-exporter#45 | ✅ | `src/main/java/org/opensearch/plugin/prometheus/collector/prometheusmetricscatalog.java`, `src/main/java/org/opensearch/plugin/prometheus/rest/restprometheusmetricsaction.java`, `src/main/java/org/opensearch/plugin/prometheus/filter/prometheusactionfilter.java`, `src/main/java/org/opensearch/plugin/prometheus/collector/prometheusmetricscollector.java` | `src/main/java/org/opensearch/plugin/prometheus/collector/prometheusmetricscatalog.java`, `src/main/java/org/opensearch/plugin/prometheus/collector/prometheusmetricscollector.java`, `src/main/java/org/opensearch/plugin/prometheus/filter/prometheusactionfilter.java`, `src/main/java/org/opensearch/plugin/prometheus/rest/restprometheusmetricsaction.java` |
+| opensearch-project/opensearch-prometheus-exporter#276 | ✅ | `src/main/java/org/opensearch/plugin/prometheus/collector/prometheusmetricscollector.java` | `src/main/java/org/opensearch/plugin/prometheus/collector/prometheusmetricscollector.java` |
+| datallmhub/agentflow4j#154 | ❌ | `docs/samples.md`, `docs/llm-providers.md` | `agentflow4j-samples/src/main/resources/application.yml` |
+| jonas-grgt/ktea#22 | ✅ | `ui/pages/cgroups_page/cgroups_page.go`, `cmd/ktea/main.go` | `cmd/ktea/main.go`, `ui/pages/cgroups_page/cgroups_page.go` |
+| stackshy/cloudemu#1833 | ❌ | `providers/aws/secretsmanager/secretsmanager.go` | `server/aws/secretsmanager/operations.go` |
+| Paca-AI/paca#1091 | ✅ | `apps/acp-bridge/internal/acpclient/acpclient.go`, `apps/acp-bridge/internal/runner/runner.go` | `apps/acp-bridge/internal/acpclient/acpclient.go`, `apps/acp-bridge/internal/cli/cli.go`, `apps/acp-bridge/internal/runner/runner.go` |
+| stackshy/cloudemu#1699 | ✅ | `server/aws/elasticache/operations.go`, `server/aws/elasticache/types.go` | `server/aws/elasticache/operations.go`, `server/aws/elasticache/types.go` |
+| mindersec/minder#7426 | ✅ | `cmd/cli/app/exception/create.go` | `cmd/cli/app/exception/create.go` |
+| anoopcodehack/DevBoard#131 | ❌ | `devboard/client/src/components/task/taskmodal.jsx` | `devboard/client/src/pages/dashboard.jsx` |
+| spiceai/spiceai#4519 | ✅ | `bin/spice/src/github/release.rs` | `bin/spice/src/github/release.rs` |
+| etiennebacher/jarl#759 | ✅ | `crates/jarl-core/src/lints/base/any_is_na/any_is_na.rs`, `crates/jarl-core/src/lints/base/any_is_na/mod.rs` | `crates/jarl-core/src/lints/base/any_is_na/any_is_na.rs`, `crates/jarl-core/src/lints/base/any_is_na/mod.rs`, `crates/jarl/src/output_format.rs` |
+| dbeaver/dbeaver#23215 | ✅ | `plugins/org.jkiss.dbeaver.tasks.native.ui/src/org/jkiss/dbeaver/tasks/ui/nativetool/internal/tasknativeuimessages.properties` | `plugins/org.jkiss.dbeaver.tasks.native.ui/src/org/jkiss/dbeaver/tasks/ui/nativetool/internal/tasknativeuimessages.properties` |
+| dbeaver/dbeaver#22812 | ✅ | `plugins/org.jkiss.dbeaver.model/src/org/jkiss/dbeaver/model/sql/sqlconstants.java` | `plugins/org.jkiss.dbeaver.model/src/org/jkiss/dbeaver/model/sql/sqlconstants.java` |
+| JabRef/jabref#17686 | ✅ | `jabgui/src/main/java/org/jabref/gui/collab/entrychange/entrychangedetailsview.java`, `jabgui/src/main/java/org/jabref/gui/collab/databasechangedetailsviewfactory.java`, `jabgui/src/main/java/org/jabref/gui/collab/databasechangesresolverdialog.java`, `jabgui/src/main/java/org/jabref/gui/dialogs/backupuimanager.java`, `jablib/src/main/resources/l10n/jabref_en.properties` | `jabgui/src/main/java/org/jabref/gui/collab/databasechangesresolverdialog.java`, `jabgui/src/main/java/org/jabref/gui/desktop/os/nativedesktop.java`, `jabgui/src/main/java/org/jabref/gui/dialogs/backupuimanager.java` |
+| apache/gravitino#7958 | ✅ | `api/src/main/java/org/apache/gravitino/namespace.java` | `api/src/main/java/org/apache/gravitino/namespace.java` |
+| apache/druid#13125 | ✅ | `sql/src/main/java/org/apache/druid/sql/calcite/planner/calciterulesmanager.java` | `sql/src/main/java/org/apache/druid/sql/calcite/planner/calciterulesmanager.java` |
+| beautifier/js-beautify#2141 | ✅ | `js/src/javascript/tokenizer.js`, `python/jsbeautifier/javascript/tokenizer.py`, `test/data/javascript/node.mustache`, `test/data/javascript/python.mustache` | `js/src/javascript/tokenizer.js`, `python/jsbeautifier/javascript/tokenizer.py` |
+| beautifier/js-beautify#1584 | ✅ | `js/src/index.js`, `js/index.js` | `js/index.js`, `js/src/index.js` |
+| MaxOhn/Bathbot#844 | ✅ | `bathbot-cards/src/skills/description.rs` | `bathbot-cards/src/skills/description.rs` |
+| MaxOhn/Bathbot#739 | ✅ | `bathbot-util/src/tourney_badges.rs` | `bathbot-util/src/tourney_badges.rs` |
+| posit-dev/orbital#69 | ✅ | `src/orbital/translate.py` | `src/orbital/translate.py` |
+| unit8co/darts#621 | ✅ | `darts/utils/likelihood_models/torch.py` | `darts/utils/likelihood_models/torch.py` |
+| unit8co/darts#1813 | ✅ | `darts/utils/likelihood_models/torch.py` | `darts/utils/likelihood_models/torch.py` |
+| oppia/oppia#21166 | ✅ | `core/domain/email_manager.py`, `core/domain/topic_services.py`, `core/feconf.py`, `core/storage/email/gae_models.py` | `core/controllers/story_editor.py`, `core/domain/email_manager.py`, `core/feconf.py`, `core/storage/email/gae_models.py` |
+| marcieltorres/safe-chat-slack-bot#97 | ✅ | `src/rules/constants.py`, `src/rules/pattern.py`, `src/locales/en/lc_messages/base.po`, `src/locales/pt_br/lc_messages/base.po`, `pyproject.toml` | `pyproject.toml`, `src/locales/en/lc_messages/base.po`, `src/locales/pt_br/lc_messages/base.po`, `src/rules/constants.py`, `src/rules/pattern.py` |
+| Meteor-Community-Packages/meteor-publish-composite#188 | 📖 read first | `.github/workflows/test.yml`, `package.json` | `package.js` |
+| agentrail-co/software-factory#181 | ❌ | `.github/discussion_template/show-and-tell.yml`, `.github/discussion_template/q-and-a.yml`, `examples/community/readme.md`, `.github/issue_template/config.yml`, `docs/readme.md` | `packages/cli/src/workspace.ts` |
+| FlowFuse/node-red-dashboard#1593 | ✅ | `nodes/config/ui_base.html` | `nodes/config/ui_base.html` |
+| lucid-softworks/browser#29 | ✅ | `crates/js/src/bootstrap/browser_env.js` | `crates/js/src/bootstrap/browser_env.js`, `crates/js/src/lib.rs` |
+| lucid-softworks/browser#34 | ✅ | `crates/js/src/bootstrap/browser_env.js` | `crates/js/src/bootstrap/browser_env.js`, `crates/js/src/lib.rs` |
+| precogly/precogly#310 | ✅ | `frontend/src/features/guest-editor/hooks/useguestmodel.ts`, `frontend/src/features/guest-editor/hooks/useguestdiagramstate.ts`, `frontend/src/features/guest-editor/guestlayout.tsx` | `frontend/src/features/guest-editor/components/guesteditorheader.tsx`, `frontend/src/features/guest-editor/guestlayout.tsx`, `frontend/src/features/guest-editor/hooks/useguestdiagramstate.ts`, `frontend/src/features/guest-editor/hooks/useguestmodel.ts` |
+| BeyteFlow/errlens#49 | ✅ | `lib/database.json`, `locales/en.json`, `lib/matcher.ts` | `lib/database.json`, `lib/matcher.ts`, `locales/en.json` |
+| manasseh-fikadu/bield#264 | ✅ | `internal/files/ops.go` | `internal/files/ops.go` |
+| meshery/meshery#21042 | ✅ | `ui/components/meshery-mesh-interface/patternservice/rjsfcustomcomponents/customselectwidget.tsx` | `ui/components/meshery-mesh-interface/patternservice/rjsfcustomcomponents/customselectwidget.tsx` |
+| l3montree-dev/devguard#3504 | ✅ | `controllers/org_controller.go`, `router/org_router.go` | `controllers/org_controller.go`, `dtos/invited_user_dto.go` |
+| apache/hertzbeat#994 | ✅ | `hertzbeat-manager/src/main/resources/define/app-superset.yml`, `home/docs/help/superset.md`, `home/i18n/zh-cn/docusaurus-plugin-content-docs/current/help/superset.md`, `home/sidebars.json` | `hertzbeat-manager/src/main/resources/define/app-superset.yml`, `home/sidebars.json` |
+| CategoricalData/CQL#202 | ✅ | `src/catdata/cql/exp/combinatorparser.java`, `src/catdata/cql/exp/cqlpreprocessor.java`, `src/catdata/program.java` | `src/catdata/cql/exp/combinatorparser.java`, `src/catdata/cql/exp/cqlimports.java`, `src/catdata/cql/exp/cqlmultidriver.java`, `src/catdata/program.java` |
+| GoogleCloudPlatform/bank-of-anthos#517 | ✅ | `src/accounts/accounts-db/k8s/overlays/development/accounts-db.yaml`, `src/ledger/ledger-db/k8s/overlays/development/ledger-db.yaml`, `kubernetes-manifests/accounts-db.yaml`, `kubernetes-manifests/ledger-db.yaml`, `extras/cloudsql/kubernetes-manifests/config.yaml` | `kubernetes-manifests/accounts-db.yaml`, `kubernetes-manifests/ledger-db.yaml`, `src/accounts/accounts-db/k8s/overlays/development/accounts-db.yaml`, `src/ledger/ledger-db/k8s/overlays/development/ledger-db.yaml` |
+| marcoroth/turbo_power#53 | ✅ | `src/actions/form.ts` | `src/actions/form.ts` |
+| marcoroth/turbo_power#18 | ✅ | `src/actions/turbo.ts` | `src/actions/turbo.ts` |
+| anoopcodehack/DevBoard#28 | ✅ | `devboard/client/src/components/board/kanbanboard.jsx` | `devboard/client/src/components/board/kanbanboard.jsx` |
+| sfu-db/connector-x#820 | ✅ | `connectorx/src/source_router.rs` | `connectorx/src/source_router.rs`, `connectorx/src/sources/postgres/connection.rs` |
+| nodeSolidServer/node-solid-server#1793 | ✅ | `lib/ldp.mjs`, `lib/handlers/get.mjs` | `lib/handlers/get.mjs`, `lib/ldp.mjs` |
+| sourcefrog/cargo-mutants#407 | ✅ | `src/main.rs`, `src/options.rs`, `src/cargo.rs`, `src/config.rs` | `src/cargo.rs`, `src/main.rs`, `src/options.rs` |
+| Arcadia-Solutions/Arcadia#551 | ✅ | `frontend/src/components/edition_group/createorediteditiongroup.vue` | `frontend/src/components/edition_group/createorediteditiongroup.vue`, `frontend/src/components/staff/arcadiasettings.vue`, `frontend/src/components/title_group/createoredittitlegroup.vue`, `frontend/src/services/helpers.ts` |
+| open-telemetry/semantic-conventions-genai#873 | ✅ | `model/gen-ai/spans.yaml`, `docs/readme.md`, `changelog.d/873.clarification.md` | `model/gen-ai/spans.yaml` |
+| brekkylab/backlot#1606 | ✅ | `backlot/routers/atlassian.py`, `backlot/errors/atlassian.py` | `backlot/errors/atlassian.py`, `backlot/routers/atlassian.py` |
+| p2r3/convert#148 | ✅ | `src/handlers/goldsrcbmp.ts`, `src/formats.ts`, `src/handlers/index.ts` | `src/formats.ts`, `src/handlers/goldsrcbmp.ts`, `src/handlers/goldsrcbmp/bmp.ts`, `src/handlers/goldsrcbmp/palette.ts`, `src/handlers/index.ts` |
+| ember-bootstrap/ember-bootstrap#1864 | ✅ | `ember-bootstrap/src/components/bs-form/element/control/radio.gjs`, `ember-bootstrap/src/components/bs-form/element.gjs` | `ember-bootstrap/src/components/bs-form/element.gjs` |
+| mindersec/minder#7477 | ✅ | `cmd/cli/app/exception/create.go` | `cmd/cli/app/exception/create.go` |
+| konflux-ci/konflux-ci#10337 | ✅ | `operator/internal/controller/ui/konfluxui_controller.go` | `operator/internal/controller/ui/konfluxui_controller.go` |
+| warpstreamlabs/bento#338 | ✅ | `internal/impl/nats/input_os.go` | `internal/impl/nats/input_os.go` |
+| skudra-go/ant#651 | ✅ | `secure/secure.go` | `secure/secure.go` |
+| hiero-ledger/hiero-mirror-node#13130 | ✅ | `importer/src/main/java/org/hiero/mirror/importer/downloader/block/transformer/abstractblocktransactiontransformer.java`, `importer/src/main/java/org/hiero/mirror/importer/downloader/block/transformer/blocktransactiontransformation.java`, `importer/src/main/java/org/hiero/mirror/importer/downloader/block/transformer/blocktransactiontransformerfactory.java`, `importer/src/main/java/org/hiero/mirror/importer/downloader/block/blockfiletransformer.java`, `build.gradle.kts` | `importer/src/main/java/org/hiero/mirror/importer/downloader/block/blockfiletransformer.java` |
+| VoidenHQ/voiden#681 | ✅ | `apps/ui/src/core/editors/voiden/extensions/cmdall.tsx`, `apps/ui/src/core/editors/voiden/extensions/seamlessnavigation.ts` | `apps/ui/src/core/editors/voiden/extensions/cmdall.tsx` |
+| VoidenHQ/voiden#649 | ✅ | `apps/ui/src/core/request-engine/hooks/usesendrequest.ts`, `apps/ui/src/core/request-engine/stores/responsestore.ts`, `apps/ui/src/core/request-engine/components/responsepanelcontainer.tsx` | `apps/ui/src/core/request-engine/components/batchexecutionsummary.tsx`, `apps/ui/src/core/request-engine/components/responsepanelcontainer.tsx`, `apps/ui/src/core/request-engine/hooks/usesendrequest.ts`, `apps/ui/src/core/request-engine/stores/responsestore.ts`, `apps/ui/src/core/request-engine/utils/batchexecution.ts` |
+| nushell/nushell#14278 | ✅ | `crates/nu-command/src/filters/uniq_by.rs`, `crates/nu-command/src/filters/uniq.rs` | `crates/nu-command/src/filters/uniq.rs`, `crates/nu-command/src/filters/uniq_by.rs` |
+| DIGI-UW/OpenELIS-Global-2#5348 | ✅ | `frontend/src/components/notebook/notebookdashboard.jsx` | `frontend/src/components/notebook/notebookdashboard.jsx` |
+| DIGI-UW/OpenELIS-Global-2#5350 | ✅ | `frontend/src/components/nonconform/common/ncecorrectiveaction.jsx` | `frontend/src/components/nonconform/common/ncecorrectiveaction.jsx` |
+| kestra-io/kestra#23650 | ✅ | `ui/packages/design-system/src/components/form/kseditor.vue`, `ui/src/composables/usereadonlyyamlkeys.ts` | `ui/packages/design-system/src/components/form/kseditor.stories.ts`, `ui/packages/design-system/src/components/form/kseditor.vue`, `ui/src/composables/usereadonlyyamlkeys.ts` |
+| kestra-io/kestra#23899 | ✅ | `ui/src/components/executions/composables/useselectedtaskrun.ts`, `ui/src/components/executions/taskrunactions.vue`, `ui/src/components/executions/gantt.vue` | `ui/src/components/executions/composables/useselectedtaskrun.ts`, `ui/src/components/executions/taskrunactions.vue` |
+| dapr/java-sdk#542 | ✅ | `examples/src/main/java/io/dapr/examples/pubsub/publisherwithtracing.java`, `examples/src/main/java/io/dapr/examples/tracing/invokeclient.java`, `examples/src/main/java/io/dapr/examples/tracing/readme.md`, `examples/src/main/java/io/dapr/examples/pubsub/readme.md` | `examples/src/main/java/io/dapr/examples/pubsub/publisherwithtracing.java`, `examples/src/main/java/io/dapr/examples/tracing/invokeclient.java` |
+| MartinPacker/md2pptx#250 | ✅ | `md2pptx`, `paragraph.py` | `md2pptx` |
+| zim-desktop-wiki/zim-desktop-wiki#502 | ✅ | `zim/plugins/versioncontrol/git.py`, `zim/plugins/versioncontrol/__init__.py` | `zim/plugins/versioncontrol/git.py` |
+| zim-desktop-wiki/zim-desktop-wiki#2241 | ✅ | `zim/plugins/bookmarksbar.py` | `zim/plugins/bookmarksbar.py` |
+| agentrail-co/software-factory#96 | ✅ | `examples/gates/license_check.yaml`, `examples/readme.md` | `examples/gates/license_check.yaml` |
+| open-telemetry/opentelemetry-go-compile-instrumentation#2033 | ✅ | `tool/internal/setup/match.go`, `tool/internal/setup/setup.go`, `tool/cmd/otelc/main.go`, `tool/util/shared.go` | `tool/cmd/otelc/main.go`, `tool/internal/setup/match.go`, `tool/internal/setup/setup.go`, `tool/util/shared.go` |
+| l3montree-dev/devguard#1898 | 📖 read first | `services/webhook_service.go` | `controllers/webhook_controller.go`, `shared/thirdparty_integration_events.go` |
+| warewulf/warewulf#1417 | ✅ | `internal/app/wwctl/overlay/imprt/main.go` | `internal/app/wwctl/overlay/imprt/main.go` |
+| open-telemetry/opentelemetry-collector-contrib#54119 | ✅ | `exporter/awss3exporter/config.go`, `exporter/awss3exporter/factory.go` | `.chloggen/awss3exporter-validate-routing-keys.yaml`, `exporter/awss3exporter/config.go`, `exporter/awss3exporter/factory.go` |
+| apache/dolphinscheduler-sdk-python#90 | ✅ | `src/pydolphinscheduler/tasks/hive_cli.py`, `src/pydolphinscheduler/constants.py`, `src/pydolphinscheduler/tasks/__init__.py`, `docs/source/tasks/hive_cli.rst`, `tests/tasks/test_hive_cli.py` | `examples/yaml_define/hivecli.yaml`, `src/pydolphinscheduler/constants.py`, `src/pydolphinscheduler/examples/task_hive_cli_example.py`, `src/pydolphinscheduler/tasks/__init__.py`, `src/pydolphinscheduler/tasks/hive_cli.py` |
+| ktwu01/benchmark-radar#1723 | ❌ | `data/model_cards.yml` | `data/arxiv_backfill.yml`, `data/requested_github_repositories.yml` |
+
+</details>
+
+## Before that: one list (2026-12-23)
 
 100 issues from 78 repos with 50+ stars (20 Go, 19 Python, 18 Java, 16 TypeScript, 14 Rust, 13
 JavaScript; at most 2 per repo), where **the issue text doesn't give away the file to change**: no

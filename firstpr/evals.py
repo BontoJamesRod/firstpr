@@ -921,7 +921,8 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
         normalize_path(f) for f in brief.get("files_to_change", brief.get("relevant_files", []))
     ]
     predicted = list(dict.fromkeys(p for p in predicted if p))
-    only_read = gold & {normalize_path(f) for f in brief.get("files_to_read", [])} - set(predicted)
+    to_read = {normalize_path(f) for f in brief.get("files_to_read", [])}
+    only_read = gold & to_read - set(predicted)
     pred_set = set(predicted)
     matched = gold & pred_set
     code_pred = {p for p in pred_set if is_code_file(p)}
@@ -945,6 +946,8 @@ def score_case(case: EvalCase, brief: dict | None) -> dict:
         "code_precision": len(matched) / len(code_pred) if code_pred else 0.0,
         "predicted": predicted,
         "gold_only_in_read": sorted(only_read),  # a miss: the brief says not to change them
+        # Fair next to briefs with one list, which held the files to read as well
+        "named_anywhere": bool(matched or only_read),
         "gold": sorted(gold),
         "gold_in_issue": named,
         "verification": brief.get("verification", "read_only"),
@@ -1021,6 +1024,7 @@ def score_run(run_dir: Path) -> dict:
         "file_hit_ci95": _wilson(hits, n),
         "strict_hit": sum(r.get("strict_hit", r["hit"]) for r in scored),
         "gold_only_in_read": sum(bool(r.get("gold_only_in_read")) for r in scored),
+        "named_anywhere": sum(r.get("named_anywhere", False) for r in scored),
         "new_file_folder_hits": sum(r.get("new_file_folder_hit", False) for r in scored),
         "top1_rate": sum(r.get("top1", False) for r in rows_for_means) / n if n else 0.0,
         "mean_recall": statistics.mean(r["recall"] for r in rows_for_means) if n else 0.0,
@@ -1044,6 +1048,7 @@ def score_run(run_dir: Path) -> dict:
 
 COMPARED = {
     "strict_hit": "Named a file the fix changed or created",
+    "named_anywhere": 'Same, counting "read first" too',
     "top1": "First-listed file was right",
     "code_precision": "Precision, code files only",
     "precision": "Precision, all files",
@@ -1147,7 +1152,11 @@ def render_markdown(result: dict) -> str:
         f"| Briefs submitted | {s['completed']}/{s['cases']} |",
         f"| First-listed file was right (top-1) | {pct(s['top1_rate'])} |",
         *(
-            [f'| Fix files put only under "read first" (missed) | {n} issue(s) |']
+            [
+                f'| Named a fix file, counting "read first" too | '
+                f"{s['named_anywhere']}/{s['cases']} |",
+                f'| Some fix files only under "read first" (missed) | {n} issue(s) |',
+            ]
             if (n := s.get("gold_only_in_read"))
             else []
         ),

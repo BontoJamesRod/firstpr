@@ -57,9 +57,7 @@ def test_files_without_step(path, step, explained):
 def test_a_file_without_a_step_is_sent_back_once():
     briefs = []
     send = submit(briefs, files_to_change=["src/app.py", "src/base.py"])
-    with pytest.raises(
-        ToolError, match=r"what to change in: src/base\.py\. Add a step.*files_to_read"
-    ):
+    with pytest.raises(ToolError, match=r"what to change in: src/base\.py\. .*files_to_read"):
         send()
     assert briefs == []
     send(files_to_change=["src/app.py"], files_to_read=["src/base.py"])
@@ -113,15 +111,16 @@ CASE = EvalCase("a/b#1", "a/b", 1, "", "", "", 2, "", "0" * 40, ["src/a.py", "sr
 def test_a_fix_file_under_read_first_is_a_miss():
     s = score_case(CASE, {"files_to_change": ["src/c.py"], "files_to_read": ["./src/a.py"]})
     assert not s["hit"] and s["code_precision"] == 0 and s["gold_only_in_read"] == ["src/a.py"]
+    assert s["named_anywhere"] and not s["strict_hit"]
     s = score_case(CASE, {"files_to_change": ["src/a.py"], "files_to_read": ["src/a.py", "x.py"]})
     assert s["strict_hit"] and s["code_precision"] == 1 and s["gold_only_in_read"] == []
     old = score_case(CASE, {"relevant_files": ["src/a.py", "x.py"]})  # briefs from older runs
-    assert old["strict_hit"] and old["code_precision"] == 0.5
+    assert old["strict_hit"] and old["code_precision"] == 0.5 and old["named_anywhere"]
 
 
 def test_compare_runs_pairs_the_cases_both_finished():
     def run(rows):
-        keys = ("strict_hit", "top1", "code_precision", "precision", "recall")
+        keys = ("strict_hit", "named_anywhere", "top1", "code_precision", "precision", "recall")
         cases = [{"case": c, **dict.fromkeys(keys, v)} for c, v in rows.items()]
         return {"cases": cases}
 

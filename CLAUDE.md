@@ -12,7 +12,7 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/mcp_server.py`: the same tools + `find_issues` prompt over MCP (`mcp` 2.x `MCPServer`)
 - `firstpr/memory.py`: ~/.firstpr/memory.json of briefed/taken/rejected issues; annotates search
   results, recorded by submit_brief; off in eval mode and when FIRSTPR_MEMORY=off
-- `firstpr/evals.py`: `firstpr eval build|grow|check|run|score` (dataset of fixed issues, `claude -p`
+- `firstpr/evals.py`: `firstpr eval build|grow|check|run|score|compare` (dataset of fixed issues, `claude -p`
   runner, scoring); `grow_dataset` tops a dataset up, `recheck_dataset` verifies stored answers
 - `firstpr/sandbox.py`: Docker sandbox behind `run_command` (only offered when Docker is up; tests fake the docker CLI)
 - `firstpr/web.py` + `firstpr/static/`: v2 web app (`firstpr web`): FastAPI, SSE events, cost and rate
@@ -39,6 +39,10 @@ clones the repos, reads the real code to verify each issue, and writes a starter
   never from mentions; after changing a dataset rule, run `firstpr eval check`
 - Evals: `eval run` starts `python -m firstpr mcp` per case, so don't edit `firstpr/` during a run.
   Install a frozen copy in its own venv and run from there
+- Evals: before a prompt change, write down the rule for keeping it, and hold out cases. One-off wording
+  changes have failed twice; giving the agent somewhere to put things worked
+- `submit_brief` may send a brief back once (`files_without_step`); `_save_held_back` saves it if the run
+  ends first. A new "improve this" check should use the same path
 - Coding agents' worktrees sit in `.claude/worktrees/` (ignored): check `git status` before `add -A`
 - Child `claude` processes must not inherit CLAUDE* env vars, and need absolute paths
 - Windows MAX_PATH: clone to `~/.firstpr/workspaces` and pass `-c core.longpaths=true` to git
@@ -66,7 +70,7 @@ clones the repos, reads the real code to verify each issue, and writes a starter
    each brief was "verified by running".
 2. GitHub Actions CI running pytest, plus a README badge.
 3. **v2:** web UI done (`firstpr web`); still needs a hosted deploy (Render/Fly.io + API key secret).
-4. **v3:** done: 91/100 on the hard set, code precision 63%, about $0.29 a case. Next: precision, and
-   scoring setup steps and explanations. Published numbers live in README, `docs/eval-results.md`
+4. **v3:** done: on the hard set 90/100 find a fix file (87 under `files_to_change`), code precision 79%,
+   about $0.30 a case. Next: scoring setup steps and explanations. Published numbers live in README, `docs/eval-results.md`
    and `docs/portfolio.md`: change all three together.
 5. Memory: done (per-issue skip + per-repo feedback from taken/rejected marks).

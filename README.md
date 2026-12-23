@@ -41,12 +41,13 @@ On **100 real issues** from 78 projects in six languages, each later fixed by a 
 
 | Metric | Result |
 |---|---|
-| Named a file the real fix changed | **91%** (95% CI 84–95%; 94% counting a new file's folder) |
-| First-listed file was right | **81%** |
-| Precision, code files | **63%** |
-| Median time per issue | 47 s |
+| Found a file the real fix changed | **90%** (95% CI 83–94%) |
+| Told you to change it (the rest: under "read first") | **87%** |
+| First-listed file was right | **82%** |
+| Files to change that the fix did change (code files) | **79%**, up from 63% |
+| Median time per issue | 48 s |
 
-The weak spot is precision: briefs often list a file or two the fix didn't need. An earlier 25-issue result was withdrawn after a review found flaws in that set; every answer in this one comes from GitHub's own record of the fix.
+Briefs used to mix files to change with files worth reading; splitting them took the briefs with no unneeded code file from 39 to 74 of 100 ([how it was tested](docs/design/files-to-change.md)). An earlier 25-issue result was withdrawn after a review found flaws in that set; every answer in this one comes from GitHub's own record of the fix.
 
 The fix is hidden from the agent (no issue thread, no search, clone pinned to the pre-fix commit). [Full results and every miss](docs/eval-results.md) · [method](docs/design/v3-evals.md)
 

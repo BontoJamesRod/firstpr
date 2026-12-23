@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+**Briefs: files to change, and files to read first**
+- One list used to hold both, so beginners couldn't tell what to edit. Now each brief says which
+  files to change and, separately, which ones (up to 5) are worth reading first
+- A file to change that no step mentions is sent back to the agent once. If the run ends before the
+  agent answers, the brief is saved anyway
+- On the 100-issue eval: 74 briefs name no unneeded code file (it was 39), and precision went from
+  63% to 79%. 90 find a file the fix changed (it was 91), 87 of them under "files to change"
+- **`firstpr eval compare <before> <after>`:** did a change help? Same issues, paired, with intervals
+- `submit_brief` and `briefs.json`: `relevant_files` is now `files_to_change` and `files_to_read`
+- Web: the page's script is checked for updates on every visit
+
 A full review of the code by four independent reviewers found 32 reproduced bugs. All are fixed,
 each with a test that fails on the old code.
 

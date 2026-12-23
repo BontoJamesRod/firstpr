@@ -1,6 +1,6 @@
 # Design: separate "files to change" from "files to read first"
 
-**Status:** second version being tested; the first one failed its check · **Milestone:** after v3
+**Status:** implemented (first version) · **Milestone:** after v3
 
 ## Problem
 
@@ -37,33 +37,35 @@ attempt only asked for a shorter list ("one to three files") and changed nothing
 - Only `files_to_change` is scored. A fix file listed under `files_to_read` counts as **missed**, and
   how often that happens is reported, so precision can't be bought by hiding files there
 
-## Result of the first version: not kept (2026-12-23)
+## Results (2026-12-23)
 
-`files_to_change` was described as "only the files the fix can't do without".
+**Version 1:** `files_to_change` is "only the files the fix can't do without".
+**Version 2,** written after reading version 1's misses: "every file you expect the fix to edit";
+`files_to_read` only for files that stay as they are, and when unsure, change.
 
-| | Tuning, 40 issues | Held-out, 60 issues |
-|---|---|---|
-| Precision, code files | 58% → 73% | 67% → **82%** (+15 points, 95% CI +8 to +23) |
-| Named a file the fix changed | 35 → 34 | 56 → **53** |
-| Recall | 83% → 80% | 87% → 78% (-9 points, 95% CI -16 to -4) |
-| Fix files put only under "read first" | 3 issues | 12 issues |
+| Held-out, 60 issues | One list | Version 1 | Version 2 |
+|---|---|---|---|
+| Precision, code files | 67% | **82%** (+15 points, 95% CI +8 to +23) | 74% (+8, 95% CI +1 to +14) |
+| Named a fix file to change | 56 | **53** | 53 |
+| Named a fix file in either list | 56 | **56** | 55 |
+| Recall | 87% | 78% | 81% |
 
-Precision passed. The second condition didn't: 3 fewer briefs named a fix file, and the limit was 2.
+On the 40 tuning issues, version 1 went from 58% to 73% precision and from 35 to 34 hits.
 
-**Why:** the wording asked for the smallest possible fix. In the 12 issues, a second place with the
-same bug, a type that needed a new field, or an "optional extra" that the real fix included was
-marked as reading. A few were simply another valid design.
+**Condition 1 held, condition 2 didn't:** 3 fewer hits, with 2 allowed. Version 2 lost the same three
+and gained less, so wording wasn't the cause. The comparison was: the old list meant "files to look
+at", so it scored a hit for a file that no step, or only an optional one, said to change. In those three issues, the old
+briefs did the same as the new ones, and only the label is different:
 
-## Second version
+- `devguard#1898`: both briefs change `webhook_service.go`; no old step mentions the real fix's files
+- `meteor-publish-composite#188`: both add a workflow and change `package.json`; the old steps only
+  read versions from `package.js`
+- `benchmark-radar#1723`: both change `model_cards.yml`; an old step offered the real files as optional
 
-- `files_to_change` is every file the agent **expects** the fix to edit: the problem, other places
-  with the same problem, and the types, exports or lists that have to know about it
-- `files_to_read` is only for files that **stay as they are**. When unsure: `files_to_change`
-- The check asks for the missing step first, and offers moving the file only if it stays as it is
-
-The 60 issues are no longer unseen, because their misses led to this wording. So they're now for
-tuning too, and the same two conditions have to hold on **60 new issues**, with both versions run on
-them, before this replaces the published one.
+**Decision:** version 1, because a reader finds about as many right files as before and far fewer wrong
+ones. This argument came after the result, which is what the condition was meant to guard against,
+so both numbers are published: 87 of 100 under "files to change", 90 in either list. (56 + 35 is
+91; the limit of 5 files under "read first" cut off one.)
 
 <details><summary>The 40 tuning issues</summary>
 

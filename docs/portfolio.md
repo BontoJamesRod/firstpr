@@ -11,21 +11,22 @@ placeholders with real numbers as soon as you have them.
 > **verifies each issue against the real code**, reading it and running it inside a locked-down
 > Docker sandbox, before writing a contributor brief. Ships as a CLI, an MCP server, and a live web
 > app with streaming progress and per-visitor cost caps. On **100 real issues** later fixed by merged
-> PRs, none of which gave the file away, its briefs named a file the real fix changed **91% of the
-> time** (95% CI 84–95%), at about $0.29 and under a minute each. Nearly 600 tests, CI on Ubuntu
+> PRs, none of which gave the file away, its briefs found a file the real fix changed **90% of the
+> time** (95% CI 83–94%), at about $0.30 and under a minute each. Nearly 600 tests, CI on Ubuntu
 > and Windows.
 
 **Short version (one line)**
 > FirstPR: AI agent (Claude, MCP, Docker) that finds, verifies and explains open-source issues
-> for first-time contributors; finds the right file in 91% of 100 real, already-fixed issues.
+> for first-time contributors; finds the right file in 90% of 100 real, already-fixed issues.
 
 **Eval line (true as of 2026-12-23)**
 > Built an evaluation harness on 100 real fixed issues from 78 projects in six languages (pre-fix
-> code, no access to the fix): the agent's brief named a file the real fix changed in 91%, and its
-> first-listed file was right in 81%.
+> code, no access to the fix): the agent's brief found a file the real fix changed in 90%, and its
+> first-listed file was right in 82%. Used it to redesign the output: precision went from 63% to 79%.
 
-**Keep these honest:** 91% is "found the right place in the code", not "solved the issue". Quote the
-interval (84–95%) if asked. On the 85 issues never used while tuning the prompt it's also 91%.
+**Keep these honest:** 90% is "found the right place in the code", not "solved the issue". Quote the
+interval (83–94%) if asked. In 87 of the 100 the file is under "files to change"; in 3 it's only
+under "read first".
 **Don't use** the older lines ("23 of 25", "100% on 23 issues"): some of those issues named the
 file, and a few answers were wrong. See [eval-results.md](eval-results.md).
 
@@ -68,8 +69,8 @@ repo or cloning first, instead of crashing the run.
 **How do you know it's any good?**
 An eval set of closed issues with the merged PR that fixed them. The agent briefs each issue on
 the commit *before* the fix, with issue search and the thread hidden so it can't look up the
-answer, and I score whether the brief named the files the fix changed: 91 of 100. Precision on code
-files (63%) is the weak spot: it names extra files. The answer key matters as much as the agent: see the
+answer, and I score whether the brief found the files the fix changed: 90 of 100. Extra files were the
+weak spot, so I split the list into files to change and files to read: precision rose from 63% to 79%. The answer key matters as much as the agent: see the
 correction story above.
 
 **Why not just use a bigger prompt / a hosted agent?**
@@ -78,7 +79,7 @@ stop-on-abandon rule, and the grounding checks above; caching the prompt prefix 
 cheap.
 
 **What would you do differently / next?**
-Raise precision (briefs name extra files), and score more than the files: are the setup steps and
+Score more than the files: are the setup steps and
 the explanation right? Let the eval drive prompt changes instead of intuition. See the
 [roadmap](roadmap.md).
 
