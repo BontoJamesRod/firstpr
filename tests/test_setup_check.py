@@ -38,7 +38,7 @@ def session(ws, **kw):
         "summary": "s",
         "files_to_change": ["src/app.py"],
         "files_to_read": [],
-        "setup_steps": ["npm install"],
+        "setup_steps": ["python -m pytest"],
         "suggested_approach": ["In app.py, handle the empty name"],
         "open_questions": [],
         **kw,
@@ -147,7 +147,7 @@ def test_a_model_that_forgets_to_hand_it_in_again_is_reminded_once(ws, obeys):
 
     readme = reply(None, [tool_call("read_file", {"repo": "acme/demo", "path": "README.md"})])
     again = [send(["uv sync --group dev"])] if obeys else []
-    fake = FakeProvider([send(["npm i"]), readme, reply("Submitted."), *again, reply("done")])
+    fake = FakeProvider([send(["pytest"]), readme, reply("Submitted."), *again, reply("done")])
     briefs, summary, _ = run_agent(
         "beginner",
         workspace_dir=str(ws.root),
@@ -162,5 +162,5 @@ def test_a_model_that_forgets_to_hand_it_in_again_is_reminded_once(ws, obeys):
     asked = [b for b in fake.bodies if "NOT saved yet" in str(b["messages"][-1]["content"])]
     assert len(asked) == 1 and "acme/demo#1" in asked[0]["messages"][-1]["content"]
     assert summary == "done" and len(briefs) == 1
-    assert briefs[0].setup_steps == (["uv sync --group dev"] if obeys else ["npm i"])
+    assert briefs[0].setup_steps == (["uv sync --group dev"] if obeys else ["pytest"])
     assert briefs[0].open_questions == ([] if obeys else [SETUP_WRITTEN_EARLY])

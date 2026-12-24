@@ -242,7 +242,7 @@ def test_tools_wrap_errors_and_collect_briefs(ws):
             "summary": "s",
             "files_to_change": ["src/app.py"],
             "files_to_read": [],
-            "setup_steps": ["pip install -e ."],
+            "setup_steps": ["python -m pytest"],
             "suggested_approach": ["edit greet in app.py"],
             "open_questions": [],
         }

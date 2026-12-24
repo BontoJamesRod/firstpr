@@ -19,6 +19,7 @@ from anthropic.lib.tools import ToolError
 from .github import GitHubClient, build_query
 from .memory import Memory, describe, enabled_by_env, issue_id_from_url, repo_summary
 from .sandbox import Sandbox, SandboxError
+from .setup_check import wrong_setup_commands
 from .workspace import Workspace, WorkspaceError
 
 MODEL = "claude-opus-5-5"
@@ -345,6 +346,17 @@ def is_setup_doc(path: str) -> bool:
     return bool(_SETUP_DOC.fullmatch(path.rpartition("/")[2]) or _SETUP_DIR.search(path))
 
 
+def setup_problems(ws: Workspace | None, repo: str, steps: list[str]) -> list[str]:
+    """Setup commands that don't match the clone; [] when the repo isn't cloned."""
+    if ws is None:
+        return []
+    try:
+        clone = _clone_name(ws, repo)
+    except (WorkspaceError, OSError):
+        return []
+    return wrong_setup_commands(lambda p: ws._safe_path(clone, p), repo, steps) if clone else []
+
+
 def setup_docs(ws: Workspace | None, repo: str) -> list[str]:
     """Up to four files in the clone's top folder that say how to set the project up, the README
     and contributing guide first. [] when the repo isn't cloned."""
@@ -491,6 +503,7 @@ def make_tools(
     """
 
     held_back = {} if held_back is None else held_back
+    asked: dict[str, set[str]] = {}  # issue -> why its brief was sent back so far
     setup_read: set[str] = set()  # repos (lowercase) whose setup docs were opened
 
     def guard(fn):
@@ -707,6 +720,9 @@ def make_tools(
         # Live runs on a free model guessed `npm install` for a project without a package.json.
         docs = setup_docs(ws, repo) if setup_steps and verification == "read_only" else []
         unread = docs if repo.lower() not in setup_read else []
+        # Reading isn't enough: a live run opened a README that only covers `pip install <name>`,
+        # then used an install option the project doesn't have.
+        wrong = setup_problems(ws, repo, setup_steps) if verification == "read_only" else []
 
         def save() -> str:
             # A brief that was sent back is saved later: the docs may have been opened since.
@@ -727,6 +743,7 @@ def make_tools(
                     *open_questions,
                     *risky_step_warnings(setup_steps, suggested_approach),
                     *([warning] if unread else []),
+                    *(f"⚠️ This setup command may not work: {w}" for w in wrong),
                 ],
                 verification=verification,
                 evidence=evidence,
@@ -743,24 +760,33 @@ def make_tools(
                 return f"Brief saved. Written to {where}"
             return f"Brief #{len(briefs)} saved."
 
-        # Last, and asked once per brief: a second refusal could trap a weak model in a loop.
-        problems = []
+        # Last, and each reason only once per brief: repeats could trap a weak model in a loop.
+        problems: dict[str, str] = {}
         if unexplained := files_without_step(files_to_change, suggested_approach):
-            problems.append(
+            problems["steps"] = (
                 "no step in suggested_approach says what to change in: "
                 + ", ".join(unexplained)
                 + ". If the fix has to edit a file, add a step that names it and says what "
                 "changes. If it's only worth reading, move it to files_to_read."
             )
         if unread:
-            problems.append(
+            problems["docs"] = (
                 "setup_steps were written without opening the project's setup docs. Read one with "
                 f"read_file ({', '.join(unread)}) and use the commands it gives."
             )
-        if problems and issue_id not in held_back:
+        if wrong:
+            problems["commands"] = (
+                "these setup_steps don't match the project: "
+                + "; ".join(wrong)
+                + ". Use what the project has, or drop the step."
+            )
+        if problems.keys() - asked.setdefault(issue_id, set()):
+            asked[issue_id] |= problems.keys()
             held_back[issue_id] = save
-            raise ToolError(" Also, ".join(problems) + " Then call submit_brief again.")
+            message = " Also, ".join(problems.values())
+            raise ToolError(message + " Then call submit_brief again.")
         held_back.pop(issue_id, None)
+        del asked[issue_id]
         return save()
 
     @beta_tool

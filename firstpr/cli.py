@@ -109,6 +109,8 @@ def _run_cli_agent(args: argparse.Namespace, issue_url: str | None = None) -> in
 
     print("\n" + "=" * 60)
     print(summary or "(no summary)")
+    if briefs and all(b.verification == "read_only" for b in briefs):
+        print("Checked by reading the code: no project code was run for these briefs.")
     print(f"\n💰 {usage}")
     _report_saved(writer)
     return 0 if briefs else 1

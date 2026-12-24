@@ -15,6 +15,8 @@ clones the repos, reads the real code to verify each issue, and writes a starter
 - `firstpr/evals.py`: `firstpr eval build|grow|check|run|score|compare` (dataset of fixed issues, `claude -p`
   runner, scoring); `grow_dataset` tops a dataset up, `recheck_dataset` verifies stored answers
 - `firstpr/sandbox.py`: Docker sandbox behind `run_command` (only offered when Docker is up; tests fake the docker CLI)
+- `firstpr/setup_check.py`: compares a brief's setup commands with the clone (never runs them). When it
+  can't tell, it stays silent
 - `firstpr/web.py` + `firstpr/static/`: v2 web app (`firstpr web`): FastAPI, SSE events, cost and rate
   limits; calls `run_agent` with sandbox and memory off. Frontend uses `textContent` only (never innerHTML)
 - `firstpr/doctor.py`: `firstpr doctor` setup checks (required ones fail, optional ones warn)
@@ -41,7 +43,7 @@ clones the repos, reads the real code to verify each issue, and writes a starter
   Install a frozen copy in its own venv and run from there
 - Evals: before a prompt change, write down the rule for keeping it, and hold out cases. One-off wording
   changes have failed twice; giving the agent somewhere to put things worked
-- `submit_brief` may send a brief back once (`files_without_step`); `_save_held_back` saves it if the run
+- `submit_brief` may send a brief back once per reason (`files_without_step`, docs, commands); `_save_held_back` saves it if the run
   ends first. A new "improve this" check should use the same path
 - The live site (firstpr.onrender.com) doesn't follow `main` by itself: on 2026-12-23 it still ran 0.2.0
   from 2026-11-28. Check `commit` in its `/api/status` against `main` after a push, and never report a

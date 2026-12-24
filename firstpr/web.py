@@ -12,6 +12,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -322,6 +323,7 @@ class RunManager:
                 model=self.settings.model,
                 issue_url=req.issue_url or None,
             )
+            summary = _honest_summary(summary, len(briefs))
             run.emit("done", _done_event(run, req, len(briefs), summary, usage))
         except Exception as e:  # report, don't crash the server; details stay in the server log
             usage = self._failed(run, req, e)
@@ -393,6 +395,18 @@ def _delete_clones(folder: str) -> None:
 
 def brief_json(b: Brief) -> dict:
     return {**asdict(b), "markdown": b.to_markdown()}
+
+
+def _honest_summary(text: str, briefs: int) -> str:
+    """What the page says at the end. The web app never runs project code, yet a live run's own
+    summary said it had "confirmed the test suite runs". With briefs to show, the model's text adds
+    nothing, so ours replaces it. Without any, it's the only explanation, so it stays, corrected."""
+    if not briefs:
+        return f"{text}\n\nFirstPR only read the code. Nothing was run.".strip()
+    note = re.search(r"\(stopped [^()\n]*\)$", text.strip())
+    many = "1 brief" if briefs == 1 else f"{briefs} briefs"
+    done = f"{many}, checked by reading the code. Nothing was run, so try the setup steps yourself."
+    return f"{done}\n{note[0]}" if note else done
 
 
 def _done_event(run: Run, req: RunRequest, briefs: int, summary: str, usage: Usage) -> dict:

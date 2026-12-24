@@ -38,6 +38,16 @@ and JSON.
 moving part. Switching to the GitHub MCP server later is an option if we need many more GitHub
 operations.
 
+## 020: Look setup commands up in the clone, and don't let the model say what it ran
+**Decision:** `setup_check.py` compares install options, requirements files, scripts and make targets
+with the clone. On the web, FirstPR writes the closing summary when there are briefs.
+**Why:** After 019 a live run did open the README, which only covered installing the released package,
+and still used `.[dev]`, which didn't exist. Its summary also said the tests had been run; nothing had.
+**Checked:** on 89 setup lists Claude wrote in the evals, it flagged 6, each a command missing from
+that version of the project. It catches the made-up commands in all three live briefs that had one.
+**Trade-off:** It only knows common tools, and stays silent when unsure. A brief can now be sent back up
+to three times, once per reason.
+
 ## 019: Check that setup docs were opened, not that the commands are right
 **Decision:** `submit_brief` sends a brief back once when it has setup steps but no README or setup
 file of that project was read. The second time it is accepted, with a warning in the brief.

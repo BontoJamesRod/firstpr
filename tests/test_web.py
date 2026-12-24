@@ -61,7 +61,7 @@ def test_run_streams_log_brief_done_and_end():
     body = c.get(f"/api/runs/{run_id}/events").text
     order = [line.split(": ", 1)[1] for line in body.splitlines() if line.startswith("event: ")]
     assert order == ["log", "brief", "done", "end"]
-    assert '"cost_usd": 0.1' in body and "All done." in body
+    assert '"cost_usd": 0.1' in body and "Nothing was run" in body and "All done." not in body
     # the web app never runs code or touches the user's memory, and caps every run
     kw = calls[0]
     assert kw["use_sandbox"] is False and kw["use_memory"] is False

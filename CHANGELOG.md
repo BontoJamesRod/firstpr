@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 **Setup steps come from the project's own docs**
+- Setup commands are compared with the project: an install option, requirements file, `npm` script or
+  `make` target that doesn't exist is sent back with the real ones, and marked in the brief if it stays
+- The web page's closing summary is written by FirstPR, not the model, which had claimed to have run
+  tests. The CLI says when nothing was run
 - Two live searches on the free model found the right files but guessed the install commands. A brief
   is now sent back once if no README or setup file was opened, and carries a warning if that doesn't help
 - Free models: a model that is sent back, reads the docs and then ends without handing the brief in again
