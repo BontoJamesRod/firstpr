@@ -160,8 +160,8 @@ ARGS = {
 def test_a_brief_that_was_sent_back_is_never_lost(tmp_path, ending):
     """It's a finished brief that could be clearer. However the run ends, it has to be there."""
     replies = [reply(None, [tool_call("submit_brief", ARGS)])]
-    if ending == "finished":  # the model gives up on it
-        replies.append(reply("That's all."))
+    if ending == "finished":  # the model gives up on it, also when reminded
+        replies += [reply("That's all."), reply("Really.")]
     if ending == "crashed":
         replies.append(httpx.Response(401, json={"error": {"message": "bad key"}}))
     fake, written = FakeProvider(replies), []

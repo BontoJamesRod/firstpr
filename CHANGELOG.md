@@ -5,6 +5,8 @@
 **Setup steps come from the project's own docs**
 - Two live searches on the free model found the right files but guessed the install commands. A brief
   is now sent back once if no README or setup file was opened, and carries a warning if that doesn't help
+- Free models: a model that is sent back, reads the docs and then ends without handing the brief in again
+  is reminded once. Before, the old version was saved
 
 **Free models: no more going in circles**
 - A live search on Groq read one issue five times and ended without a brief. Under a small token

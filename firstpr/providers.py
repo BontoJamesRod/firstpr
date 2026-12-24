@@ -15,7 +15,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 import httpx
@@ -666,9 +666,13 @@ def run_loop(
     max_iterations: int = 40,
     max_cost_usd: float | None = None,
     should_stop: Callable[[], bool] | None = None,
+    held_back: Collection[str] = (),
 ) -> tuple[str, str]:
     """The agent loop: call the model, run the tools it asks for, repeat until it stops calling
-    tools. Returns (final text, why it stopped early or "")."""
+    tools. Returns (final text, why it stopped early or "").
+
+    `held_back` names the issues whose brief was sent back and hasn't come again. A model that
+    finishes anyway is reminded once: small ones do the fix and then forget to hand it in."""
     if should_stop:
         client.should_stop = should_stop  # Stop must also end the client's waits
     by_name = {t.name: t for t in tools}
@@ -691,6 +695,7 @@ def run_loop(
         budget.steps = steps
     final_text = ""
     stalls = bad_calls = 0
+    reminded = False
     simplified = bool(budget)
     for turn in range(max_iterations):
         if turn and should_stop and should_stop():
@@ -760,7 +765,20 @@ def run_loop(
         if not calls:
             cut_off = choice.get("finish_reason") == "length"
             if text and not cut_off:
-                return text, ""
+                if not held_back or reminded:
+                    return text, ""
+                reminded = True
+                log("🔁 the brief was sent back and not handed in again; asking for it")
+                messages.append({"role": "assistant", "content": text})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": f"The brief for {', '.join(held_back)} was sent back and is NOT "
+                        "saved yet. Call submit_brief again with every field filled in, corrected "
+                        "with what you have read since. Then give a two-sentence final summary.",
+                    }
+                )
+                continue
             # Not an answer: the reply hit max_tokens before it finished, or it is empty (Gemini
             # sends that for a malformed tool call). Ask again instead of ending on it.
             if stalls >= MAX_STALLS:

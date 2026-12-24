@@ -334,6 +334,10 @@ SETUP_NOT_CHECKED = (
     "Setup steps may be wrong: the project's README and setup files weren't opened before writing "
     "them. Follow the project's own instructions first."
 )
+SETUP_WRITTEN_EARLY = (
+    "Setup steps were written before the project's README or setup files were opened. Compare them "
+    "with the project's own instructions."
+)
 
 
 def is_setup_doc(path: str) -> bool:
@@ -705,6 +709,9 @@ def make_tools(
         unread = docs if repo.lower() not in setup_read else []
 
         def save() -> str:
+            # A brief that was sent back is saved later: the docs may have been opened since.
+            read_since = repo.lower() in setup_read
+            warning = SETUP_WRITTEN_EARLY if read_since else SETUP_NOT_CHECKED
             brief = Brief(
                 repo=repo,
                 issue_url=issue_url,
@@ -719,7 +726,7 @@ def make_tools(
                 open_questions=[
                     *open_questions,
                     *risky_step_warnings(setup_steps, suggested_approach),
-                    *([SETUP_NOT_CHECKED] if unread else []),
+                    *([warning] if unread else []),
                 ],
                 verification=verification,
                 evidence=evidence,
@@ -971,6 +978,7 @@ def _run_openai_compatible(
             max_iterations=max_iterations,
             max_cost_usd=max_cost_usd,
             should_stop=should_stop,
+            held_back=held_back,
         )
     except providers.RunStopped:  # while waiting for the model list, before the loop
         text, stopped = "", providers.STOPPED
