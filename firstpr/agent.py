@@ -19,7 +19,7 @@ from anthropic.lib.tools import ToolError
 from .github import GitHubClient, build_query
 from .memory import Memory, describe, enabled_by_env, issue_id_from_url, repo_summary
 from .sandbox import Sandbox, SandboxError
-from .setup_check import wrong_setup_commands
+from .setup_check import documented_commands, wrong_setup_commands
 from .workspace import Workspace, WorkspaceError
 
 MODEL = "claude-opus-5-5"
@@ -329,7 +329,7 @@ _SETUP_DOC = re.compile(
     r"|dockerfile|(docker-)?compose\.ya?ml"
 )
 _SETUP_DIR = re.compile(
-    r"(^|/)\.github/workflows/[^/]+$|(^|/)docs?/.*(contribut|install|setup|develop)"
+    r"(^|/)\.github/workflows/[^/]+$|(^|/)docs?/.*(contribut|install|set(ting)?[-_]?up|develop)"
 )
 SETUP_NOT_CHECKED = (
     "Setup steps may be wrong: the project's README and setup files weren't opened before writing "
@@ -355,6 +355,24 @@ def setup_problems(ws: Workspace | None, repo: str, steps: list[str]) -> list[st
     except (WorkspaceError, OSError):
         return []
     return wrong_setup_commands(lambda p: ws._safe_path(clone, p), repo, steps) if clone else []
+
+
+def commands_in_docs(ws: Workspace | None, repo: str) -> str:
+    """The setup commands the project's guides give, as "`a`, `b`"; "" when there are none."""
+    try:
+        clone = _clone_name(ws, repo) if ws else None
+        if clone is None:
+            return ""
+        top = ws._safe_path(clone, "")
+        guides = [p for p in (top / "docs").rglob("*") if p.suffix in (".md", ".rst", ".mdx")]
+    except (WorkspaceError, OSError):
+        return ""
+    names = [p.relative_to(top).as_posix() for p in guides if not p.is_symlink()]
+    deeper = sorted((n for n in names if _SETUP_DIR.search(n.lower())), key=lambda n: (len(n), n))
+    files = [f for f in setup_docs(ws, repo) if f.lower().endswith((".md", ".rst", ".txt"))]
+    files = [f for f in files if not f.lower().startswith("requirements")] + deeper[:5]
+    found = documented_commands(lambda p: ws._safe_path(clone, p), repo, files)
+    return ", ".join(f"`{c}`" for c in found)
 
 
 def setup_docs(ws: Workspace | None, repo: str) -> list[str]:
@@ -723,6 +741,7 @@ def make_tools(
         # Reading isn't enough: a live run opened a README that only covers `pip install <name>`,
         # then used an install option the project doesn't have.
         wrong = setup_problems(ws, repo, setup_steps) if verification == "read_only" else []
+        in_docs = commands_in_docs(ws, repo) if wrong or unread else ""
 
         def save() -> str:
             # A brief that was sent back is saved later: the docs may have been opened since.
@@ -744,6 +763,7 @@ def make_tools(
                     *risky_step_warnings(setup_steps, suggested_approach),
                     *([warning] if unread else []),
                     *(f"⚠️ This setup command may not work: {w}" for w in wrong),
+                    *([f"The project's own docs use these commands: {in_docs}"] if in_docs else []),
                 ],
                 verification=verification,
                 evidence=evidence,
@@ -773,12 +793,14 @@ def make_tools(
             problems["docs"] = (
                 "setup_steps were written without opening the project's setup docs. Read one with "
                 f"read_file ({', '.join(unread)}) and use the commands it gives."
+                + (f" Its docs mention: {in_docs}." if in_docs else "")
             )
         if wrong:
             problems["commands"] = (
                 "these setup_steps don't match the project: "
                 + "; ".join(wrong)
                 + ". Use what the project has, or drop the step."
+                + (f" Commands from the project's own docs: {in_docs}." if in_docs else "")
             )
         if problems.keys() - asked.setdefault(issue_id, set()):
             asked[issue_id] |= problems.keys()

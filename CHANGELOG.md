@@ -5,6 +5,7 @@
 **Setup steps come from the project's own docs**
 - Setup commands are compared with the project: an install option, requirements file, `npm` script or
   `make` target that doesn't exist is sent back with the real ones, and marked in the brief if it stays
+- Next to such a warning, the brief quotes the setup commands from the project's own docs
 - The web page's closing summary is written by FirstPR, not the model, which had claimed to have run
   tests. The CLI says when nothing was run
 - Two live searches on the free model found the right files but guessed the install commands. A brief

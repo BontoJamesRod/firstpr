@@ -183,3 +183,58 @@ def _package_folders(find: Callable[[str], Path]) -> list[str]:
     except Exception:
         return []
     return sorted(f for f in folders if "node_modules" not in f and not f.startswith("."))
+
+
+# Commands that set up or test a checkout. Not `pip install <name>`: that installs the release.
+_DOC_COMMAND = re.compile(
+    r"(?:uv\s+(?:sync|venv|run\s+(?:pytest|ruff|tox|nox))\b"
+    r"|(?:uv\s+)?(?:python3?\s+-m\s+)?pip3?\s+install\s(?:.*\s)?['\"]?(?:-e|-r|--editable|--group|\.)"
+    r"|(?:poetry|pdm|hatch|pipenv)\s+(?:install|sync|run|test|shell)\b"
+    r"|(?:python3?\s+-m\s+)?(?:pytest|tox|nox)(?=\s|$)|yarn$"
+    r"|(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|test|run\s+[\w:.-]+)(?=\s|$)"
+    r"|make\s+[\w-]+$|just\s+[\w-]+$|cargo\s+(?:build|test)\b|go\s+(?:build|test|mod)\b"
+    r"|(?:\./)?(?:gradlew|mvnw)\b|mvn\s|bundle\s+(?:install|exec)\b|composer\s+(?:install|test)\b)"
+)
+_UNSAFE = re.compile(r"[|<>`$;]|https?:|\bsudo\b|\bcurl\b|\bwget\b|[^\x20-\x7e]")
+_INSTALLS = re.compile(r"\b(install|sync|ci|venv|yarn)\b")
+_CODE = re.compile(r"`([^`\n]+)`")
+
+
+def documented_commands(find: Callable[[str], Path], repo: str, files: list[str]) -> list[str]:
+    """Up to six commands from the project's own docs, word for word, installing before testing.
+
+    Only lines that are marked as code count. Anything that pipes, downloads or needs sudo is left
+    out, since these are shown as the project's advice.
+    """
+    found: list[str] = []
+    name = repo.rpartition("/")[2].lower()
+    for file in files:
+        try:
+            p = find(file)
+            if not p.is_file() or p.stat().st_size > MAX_BYTES:
+                continue
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        except Exception:  # outside the clone, or unreadable
+            continue
+        fenced, folder = False, ""
+        for line in lines:
+            if line.lstrip().startswith(("```", "~~~")):
+                fenced, folder = not fenced, ""
+                continue
+            code = fenced or line.startswith(("  ", "\t"))
+            if not line.strip():
+                folder = folder if fenced else ""
+            for part in [line] if code and "`" not in line else _CODE.findall(line):
+                command = re.sub(r"\s+#.*", "", part).strip().removeprefix("$ ").strip()
+                if m := re.fullmatch(r"cd\s+([\w./-]+)", command):
+                    target = m[1].rstrip("/")
+                    folder = "" if target.lower() == name or not code else target
+                elif (
+                    len(command) <= 120
+                    and _DOC_COMMAND.match(command)
+                    and not _UNSAFE.search(command)
+                ):
+                    command = f"cd {folder} && {command}" if folder else command
+                    if command not in found:
+                        found.append(command)
+    return sorted(found, key=lambda c: not _INSTALLS.search(c))[:6]

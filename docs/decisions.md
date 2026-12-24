@@ -45,6 +45,9 @@ with the clone. On the web, FirstPR writes the closing summary when there are br
 and still used `.[dev]`, which didn't exist. Its summary also said the tests had been run; nothing had.
 **Checked:** on 89 setup lists Claude wrote in the evals, it flagged 6, each a command missing from
 that version of the project. It catches the made-up commands in all three live briefs that had one.
+**Then:** a live run kept a `requirements.txt` that doesn't exist although the README said `uv sync --extra
+dev`. So the docs' own commands are now quoted, to the model and next to the warning in the brief. Lines
+that pipe, download or use sudo are never quoted: a stranger's README shouldn't speak through us.
 **Trade-off:** It only knows common tools, and stays silent when unsure. A brief can now be sent back up
 to three times, once per reason.
 
